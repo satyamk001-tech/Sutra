@@ -1,0 +1,104 @@
+# SUTRA — Scalable Unified Task Routing & Automation
+
+> *Connecting tasks. Orchestrating systems. Powering execution.*
+
+SUTRA is a distributed workflow orchestration backend platform built with **Java 21**, **Spring Boot**, **Maven**, and **PostgreSQL** for defining, coordinating, and executing multi-step DAG workflows across concurrent worker instances.
+
+---
+
+## Why SUTRA?
+
+Distributed applications frequently need to coordinate multi-step background work across unreliable processes. That introduces hard systems engineering problems:
+
+- **Duplicate task claiming** when multiple workers poll concurrently
+- **Worker crashes mid-task** leaving jobs stuck in flight
+- **DAG dependency ordering & fan-in joins** when parallel branches finish at different times
+- **Partial failures & retries** without corrupting downstream state
+- **Precise delivery semantics** under at-least-once execution
+
+SUTRA is built to solve these problems deliberately with PostgreSQL as the single transactional source of truth before layering external brokers or caches.
+
+---
+
+## Design Principles
+
+- **PostgreSQL as Source of Truth:** All workflow definitions, runs, task states, leases, and execution history live in PostgreSQL. External caches are never the sole store for critical work.
+- **At-Least-Once Delivery + Idempotent Execution:** Because a worker can complete an external side effect and crash before acknowledging, SUTRA enforces bounded retries, monotonic lease fencing tokens, and deterministic `(runId, taskId)` idempotency tokens rather than claiming impossible "exactly-once" external side effects.
+- **Modular Monolith Before Microservices:** Starts with clean internal module boundaries (`workflow`, `taskengine`, `workermanagement`, `eventsaudit`) and a separate runnable worker process sharing PostgreSQL, keeping early focus on orchestration correctness and crash recovery rather than deployment boilerplate.
+- **No Long-Lived DB Locks During Work:** Workers claim tasks in short transactions, release database connections immediately, execute handlers outside transactions, renew leases via heartbeats, and acknowledge results with fencing checks.
+
+---
+
+## Target Architecture (Milestone 1)
+
+SUTRA separates its pure contracts, orchestration core, control-plane API, and runnable worker process into four Maven modules:
+
+```text
+sutra/
+├── sutra-contracts   # Pure Java 21 domain contracts, status enums, RetryPolicy, TaskHandler SPI
+├── sutra-core        # Orchestration engine (workflow, taskengine, workermanagement, eventsaudit)
+├── sutra-api         # Spring Boot REST API, Flyway schema migrations, Swagger UI, lease/worker reapers
+└── sutra-worker      # Standalone non-web worker process: polling, heartbeats, handler execution
+```
+
+### Core Execution Mechanics
+
+- **Static DAG Validation:** Iterative topological sort (Kahn's algorithm) rejects cycles, self-loops, unknown parent references, empty graphs, and duplicate keys/edges at registration time.
+- **Immutable Definition Versioning & Run Snapshotting:** Workflow definitions are versioned immutably per `(name, version)` and materialized into concrete `tasks` and `task_dependencies` rows on run start.
+- **Atomic Claiming (`SKIP LOCKED`):** Workers poll claimable tasks using `WITH candidate AS MATERIALIZED ... FOR NO KEY UPDATE OF t SKIP LOCKED`, bumping a monotonic `fencing_token` and recording a `task_attempts` entry.
+- **Fenced Heartbeats & Crash Recovery:** Active workers extend `lease_expires_at` via PostgreSQL `clock_timestamp()` under `fencing_token` checks (`StaleLeaseException` on mismatch), while `sutra-api` sweepers reclaim expired leases from crashed workers.
+- **Fan-In Joins & JSONB Dataflow:** Diamond joins unlock downstream tasks atomically under `READ COMMITTED` global lock ordering and merge completed parent outputs into child `input_payload`.
+- **Retries, Failure Cascade & Cooperative Cancellation:** Failed tasks follow bounded `FIXED` / `EXPONENTIAL` backoff (`RETRY_SCHEDULED`), mark unreachable descendants `UPSTREAM_FAILED` on terminal failure, support manual operator retry, and respond to cooperative cancellation signals via heartbeats.
+
+---
+
+## Technology Stack
+
+| Area | Choice | Purpose |
+|------|--------|---------|
+| Language | Java 21 LTS | Records, concurrency primitives, long-term support runtime |
+| Framework | Spring Boot 4.2 | WebMVC REST APIs, DI, scheduling, Actuator health probes |
+| Build | Apache Maven (multi-module) | Module isolation across contracts, core, API, and worker |
+| Database | PostgreSQL 18 | Transactional DAG state, `FOR NO KEY UPDATE SKIP LOCKED`, `JSONB`, partial indexes |
+| Migrations | Flyway | Versioned SQL DDL migrations owned by `sutra-api` |
+| Persistence | Spring Data JPA + Spring `JdbcClient` | JPA for workflow definitions; `JdbcClient` + `TransactionTemplate` for atomic queue/lease SQL |
+| API Docs | Springdoc OpenAPI (Swagger UI) | Interactive REST API documentation |
+| Local Infra | Docker Compose | Reproducible local PostgreSQL 18 runtime |
+| Testing | JUnit, Mockito, Testcontainers, Awaitility | Unit, concurrency, diamond fan-in, and real crash-recovery tests |
+
+---
+
+## Planned Milestone 1 API Surface
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `POST` | `/api/workflows` | Register a validated, versioned workflow DAG definition |
+| `GET` | `/api/workflows/{id}` | Retrieve a workflow definition, steps, edges, and retry policies |
+| `POST` | `/api/workflows/{id}/runs` | Start a workflow run (supports `Idempotency-Key`) |
+| `GET` | `/api/runs/{runId}` | Inspect workflow run status and overall progress |
+| `GET` | `/api/runs/{runId}/tasks` | Inspect task states, lease metadata, and attempt history |
+| `GET` | `/api/runs/{runId}/events` | Inspect chronological execution audit events |
+| `POST` | `/api/tasks/{taskId}/retry` | Manually retry a terminal `FAILED` task and unblock eligible descendants |
+| `POST` | `/api/runs/{runId}/cancel` | Cooperatively cancel an active workflow run |
+
+---
+
+## Roadmap
+
+### Milestone 1 — Core PostgreSQL Orchestration MVP
+1. **Workspace, Schema & Persistence Foundation** — 4-module Maven build, module boundaries, Flyway PostgreSQL 18 schema, hybrid JPA/`JdbcClient` setup
+2. **Workflow Definitions & Static DAG Validation** — Immutable `(name, version)` workflows, Kahn cycle/reference validation, RFC 9457 error responses
+3. **Run Instantiation & Idempotency** — Atomic graph materialization (`tasks` + `task_dependencies`) and `Idempotency-Key` deduplication
+4. **Transactional Audit Log & Inspection APIs** — Same-transaction `execution_events`, run/task/event query endpoints, OpenAPI/Swagger UI
+5. **Worker Runtime & Atomic Task Claiming** — Standalone `sutra-worker`, capability registration, `SKIP LOCKED` claiming, non-transactional execution
+6. **Fenced Heartbeats, Leases & Crash Recovery** — `clock_timestamp()` lease extension, zombie `fencing_token` rejection, expired-lease recovery sweeper
+7. **DAG Fan-In Resolution, Dataflow & Completion Rollup** — Safe `READ COMMITTED` diamond joins, JSONB `upstreamOutputs` passing, serialized run completion
+8. **Automatic Retries & Downstream Failure Cascade** — Bounded `FIXED`/`EXPONENTIAL` backoff retries, `UPSTREAM_FAILED` propagation, sibling branch draining
+9. **Manual Task Retry & Cooperative Run Cancellation** — Operator retry reversal and race-safe `CANCELLING -> CANCELLED` flow
+10. **Order Workflow Demo & Adversarial Verification** — End-to-end Order Workflow (`validate-payment` → `reserve-inventory` / `fraud-check` → `arrange-shipment` → `send-confirmation`) with fault/delay injection and Testcontainers + `EXPLAIN ANALYZE` proofs
+
+### Future Milestones (v2+)
+- **Scheduling:** One-time, delayed, and recurring cron workflow triggers with timezone and missed-run policies
+- **Eventing & Reliability:** Transactional Outbox relay, Apache Kafka domain events, idempotent consumers, and Saga compensation
+- **Scale & Extraction:** Redis hot-read caching/coordination with benchmarks, and selective service extraction (`Workflow`, `Scheduler`, `Task/Worker`)
+- **Operations:** Identity & Access (AuthN/RBAC), Prometheus/Grafana/OpenTelemetry observability, k6 load testing, and Kubernetes deployment
