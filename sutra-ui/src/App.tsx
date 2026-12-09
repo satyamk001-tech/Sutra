@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { sutraApiClient } from './api/sutraClient';
 import { BentoHud } from './components/BentoHud';
-import { SutraTopologyStage } from './scene/SutraTopologyStage';
+import { SceneTheme, SutraTopologyStage } from './scene/SutraTopologyStage';
 import {
   applyCancelToSimulation,
   applyManualRetryToSimulation,
@@ -41,6 +41,7 @@ export const App: React.FC = () => {
 
   const [selectedStepKey, setSelectedStepKey] = useState<string | null>('validate-payment');
   const [resetCameraSignal, setResetCameraSignal] = useState<number>(0);
+  const [sceneTheme, setSceneTheme] = useState<SceneTheme>('studio');
 
   // Advance Demo simulation cleanly every 1.15s while playing
   useEffect(() => {
@@ -235,13 +236,14 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sceneTheme === 'unreal' ? 'theme-unreal' : ''}`}>
       <SutraTopologyStage
         workflow={currentWorkflow}
         tasks={currentRun.tasks}
         selectedStepKey={selectedTask?.stepKey ?? selectedStepKey}
         onSelectStep={setSelectedStepKey}
         resetCameraSignal={resetCameraSignal}
+        sceneTheme={sceneTheme}
       />
 
       <BentoHud
@@ -275,6 +277,8 @@ export const App: React.FC = () => {
         onCancelRun={handleCancelRun}
         onResetCamera={() => setResetCameraSignal((n) => n + 1)}
         onRefreshLive={() => void loadLiveState(activeLiveRun?.id)}
+        sceneTheme={sceneTheme}
+        onToggleSceneTheme={() => setSceneTheme((t) => (t === 'studio' ? 'unreal' : 'studio'))}
         apiError={apiError}
       />
     </div>

@@ -6,14 +6,17 @@ import {
   Compass,
   ExternalLink,
   KeyRound,
+  Moon,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Server,
+  Sun,
   XCircle,
 } from 'lucide-react';
+import { SceneTheme } from '../scene/SutraTopologyStage';
 import {
   ControlPlaneMode,
   CreateSchedulePayload,
@@ -56,6 +59,8 @@ interface BentoHudProps {
   onCancelRun: () => void;
   onResetCamera: () => void;
   onRefreshLive: () => void;
+  sceneTheme: SceneTheme;
+  onToggleSceneTheme: () => void;
   apiError: string | null;
 }
 
@@ -106,6 +111,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onCancelRun,
   onResetCamera,
   onRefreshLive,
+  sceneTheme,
+  onToggleSceneTheme,
   apiError,
 }) => {
   const [payloadTab, setPayloadTab] = useState<'input' | 'output' | 'attempts'>('input');
@@ -638,6 +645,16 @@ export const BentoHud: React.FC<BentoHudProps> = ({
 
         <button type="button" className="pill-btn" onClick={onResetCamera} title="Reset Camera">
           <Compass size={14} />
+        </button>
+
+        <button
+          type="button"
+          className="pill-btn"
+          onClick={onToggleSceneTheme}
+          title={sceneTheme === 'studio' ? 'Switch to Unreal Dark Viewport' : 'Switch to Studio Alabaster Viewport'}
+        >
+          {sceneTheme === 'studio' ? <Moon size={14} /> : <Sun size={14} />}
+          {sceneTheme === 'studio' ? 'Unreal Dark' : 'Studio Light'}
         </button>
       </div>
 
