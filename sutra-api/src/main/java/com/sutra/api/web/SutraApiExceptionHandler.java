@@ -1,5 +1,7 @@
 package com.sutra.api.web;
 
+import com.sutra.core.taskengine.WorkflowNotActiveException;
+import com.sutra.core.taskengine.WorkflowRunNotFoundException;
 import com.sutra.core.workflow.DuplicateWorkflowVersionException;
 import com.sutra.core.workflow.InvalidWorkflowDefinitionException;
 import com.sutra.core.workflow.WorkflowNotFoundException;
@@ -48,6 +50,25 @@ public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("urn:sutra:problem:workflow-not-found"));
         problem.setTitle("Workflow not found");
         problem.setProperty("workflowId", ex.getWorkflowId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(WorkflowRunNotFoundException.class)
+    ProblemDetail handleWorkflowRunNotFound(WorkflowRunNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:run-not-found"));
+        problem.setTitle("Workflow run not found");
+        problem.setProperty("runId", ex.getRunId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(WorkflowNotActiveException.class)
+    ProblemDetail handleWorkflowNotActive(WorkflowNotActiveException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:workflow-not-active"));
+        problem.setTitle("Workflow is not active");
+        problem.setProperty("workflowId", ex.getWorkflowId().toString());
+        problem.setProperty("workflowStatus", ex.getStatus().name());
         return problem;
     }
 
