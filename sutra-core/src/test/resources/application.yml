@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    hikari:
+      connection-timeout: 3000
+      maximum-pool-size: 10
+      minimum-idle: 2
+      leak-detection-threshold: 5000
+      connection-init-sql: "SET statement_timeout = '15s'; SET lock_timeout = '5s'; SET idle_in_transaction_session_timeout = '30s';"
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        type:
+          json_format_mapper: jackson3
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
