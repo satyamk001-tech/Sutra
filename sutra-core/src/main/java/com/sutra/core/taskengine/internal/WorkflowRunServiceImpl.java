@@ -146,6 +146,36 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<WorkflowRunView> listRunsPage(
+            int page,
+            int size,
+            RunStatus status,
+            UUID workflowId,
+            String tenantId
+    ) {
+        return jdbcWorkflowRunDao.findRecentRunsPage(page, size, status, workflowId, tenantId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countRuns(RunStatus status, UUID workflowId, String tenantId) {
+        return jdbcWorkflowRunDao.countRuns(status, workflowId, tenantId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TaskView> listDeadLetterTasks(int page, int size, String tenantId) {
+        return jdbcWorkflowRunDao.findDeadLetterTasks(page, size, tenantId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countDeadLetterTasks(String tenantId) {
+        return jdbcWorkflowRunDao.countDeadLetterTasks(tenantId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<TaskView> listTasksForRun(UUID runId) {
         Objects.requireNonNull(runId, "runId must not be null");
         if (jdbcWorkflowRunDao.findRunById(runId).isEmpty()) {

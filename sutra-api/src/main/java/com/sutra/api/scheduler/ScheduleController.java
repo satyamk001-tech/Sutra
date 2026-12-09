@@ -33,7 +33,7 @@ public class ScheduleController {
         this.scheduleService = Objects.requireNonNull(scheduleService, "scheduleService must not be null");
     }
 
-    @PostMapping("/api/workflows/{workflowId}/schedules")
+    @PostMapping({"/api/workflows/{workflowId}/schedules", "/api/v1/workflows/{workflowId}/schedules"})
     @Operation(summary = "Create a recurring CRON or delayed workflow schedule")
     public ResponseEntity<ScheduleResponse> createSchedule(
             @PathVariable UUID workflowId,
@@ -44,7 +44,7 @@ public class ScheduleController {
         return ResponseEntity.created(location).body(ScheduleResponse.from(created));
     }
 
-    @GetMapping("/api/schedules")
+    @GetMapping({"/api/schedules", "/api/v1/schedules"})
     @Operation(summary = "List workflow schedules ordered newest-first")
     public ResponseEntity<List<ScheduleResponse>> listSchedules(
             @RequestParam(name = "limit", defaultValue = "25") int limit
@@ -55,19 +55,19 @@ public class ScheduleController {
         return ResponseEntity.ok(schedules);
     }
 
-    @GetMapping("/api/schedules/{scheduleId}")
+    @GetMapping({"/api/schedules/{scheduleId}", "/api/v1/schedules/{scheduleId}"})
     @Operation(summary = "Inspect schedule status and next trigger timestamp")
     public ResponseEntity<ScheduleResponse> getSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.getSchedule(scheduleId)));
     }
 
-    @PostMapping("/api/schedules/{scheduleId}/pause")
+    @PostMapping({"/api/schedules/{scheduleId}/pause", "/api/v1/schedules/{scheduleId}/pause"})
     @Operation(summary = "Pause an active workflow schedule")
     public ResponseEntity<ScheduleResponse> pauseSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.pauseSchedule(scheduleId)));
     }
 
-    @PostMapping("/api/schedules/{scheduleId}/resume")
+    @PostMapping({"/api/schedules/{scheduleId}/resume", "/api/v1/schedules/{scheduleId}/resume"})
     @Operation(summary = "Resume a paused workflow schedule")
     public ResponseEntity<ScheduleResponse> resumeSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.resumeSchedule(scheduleId)));

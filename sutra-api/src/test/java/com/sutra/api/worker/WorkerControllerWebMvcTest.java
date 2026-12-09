@@ -1,6 +1,7 @@
 package com.sutra.api.worker;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
+import com.sutra.api.web.SutraSecurityConfig;
 import com.sutra.contracts.model.WorkerStatus;
 import com.sutra.core.workermanagement.WorkerRegistryService;
 import com.sutra.core.workermanagement.WorkerView;
@@ -21,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = WorkerController.class)
-@Import(SutraApiExceptionHandler.class)
+@Import({SutraApiExceptionHandler.class, SutraSecurityConfig.class})
 class WorkerControllerWebMvcTest {
 
     @Autowired

@@ -62,7 +62,7 @@ public class WorkflowRunController implements DisposableBean {
                 executionAuditQueryService, "executionAuditQueryService must not be null");
     }
 
-    @GetMapping("/api/runs")
+    @GetMapping({"/api/runs", "/api/v1/runs"})
     @Operation(summary = "List recent workflow runs with optional status, workflowId, and tenantId filters")
     public ResponseEntity<List<WorkflowRunResponse>> listRuns(
             @RequestParam(name = "limit", defaultValue = "25") int limit,
@@ -90,7 +90,7 @@ public class WorkflowRunController implements DisposableBean {
         return ResponseEntity.ok(runs);
     }
 
-    @PostMapping("/api/workflows/{workflowId}/runs")
+    @PostMapping({"/api/workflows/{workflowId}/runs", "/api/v1/workflows/{workflowId}/runs"})
     @Operation(summary = "Start a workflow run from an ACTIVE definition (supports Idempotency-Key)")
     public ResponseEntity<WorkflowRunResponse> startRun(
             @PathVariable UUID workflowId,
@@ -114,13 +114,13 @@ public class WorkflowRunController implements DisposableBean {
         return ResponseEntity.ok().location(location).body(body);
     }
 
-    @GetMapping("/api/runs/{runId}")
+    @GetMapping({"/api/runs/{runId}", "/api/v1/runs/{runId}"})
     public ResponseEntity<WorkflowRunResponse> getRun(@PathVariable UUID runId) {
         WorkflowRunView run = workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.from(run));
     }
 
-    @GetMapping("/api/runs/{runId}/tasks")
+    @GetMapping({"/api/runs/{runId}/tasks", "/api/v1/runs/{runId}/tasks"})
     public ResponseEntity<List<WorkflowRunResponse.TaskSummaryResponse>> listRunTasks(@PathVariable UUID runId) {
         List<WorkflowRunResponse.TaskSummaryResponse> tasks = workflowRunService
                 .listTasksForRunForTenant(runId, TenantAndTraceContext.currentTenantId()).stream()
@@ -129,7 +129,7 @@ public class WorkflowRunController implements DisposableBean {
         return ResponseEntity.ok(tasks);
     }
 
-    @GetMapping("/api/runs/{runId}/events")
+    @GetMapping({"/api/runs/{runId}/events", "/api/v1/runs/{runId}/events"})
     public ResponseEntity<List<ExecutionEventResponse>> listRunEvents(@PathVariable UUID runId) {
         workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         List<ExecutionEventResponse> events = executionAuditQueryService.listEventsForRun(runId).stream()
@@ -138,20 +138,20 @@ public class WorkflowRunController implements DisposableBean {
         return ResponseEntity.ok(events);
     }
 
-    @PostMapping("/api/tasks/{taskId}/retry")
+    @PostMapping({"/api/tasks/{taskId}/retry", "/api/v1/tasks/{taskId}/retry"})
     public ResponseEntity<WorkflowRunResponse.TaskSummaryResponse> retryTask(@PathVariable UUID taskId) {
         TaskView retried = workflowRunService.manualRetryTaskForTenant(taskId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.TaskSummaryResponse.from(retried));
     }
 
-    @PostMapping("/api/runs/{runId}/cancel")
+    @PostMapping({"/api/runs/{runId}/cancel", "/api/v1/runs/{runId}/cancel"})
     @Operation(summary = "Cooperatively cancel an active workflow run")
     public ResponseEntity<WorkflowRunResponse> cancelRun(@PathVariable UUID runId) {
         WorkflowRunView cancelled = workflowRunService.cancelRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.from(cancelled));
     }
 
-    @PostMapping("/api/runs/{runId}/compensate")
+    @PostMapping({"/api/runs/{runId}/compensate", "/api/v1/runs/{runId}/compensate"})
     @Operation(summary = "Launch an idempotent reverse-order Saga compensation run for a failed or cancelled run")
     public ResponseEntity<WorkflowRunResponse> compensateRun(@PathVariable UUID runId) {
         StartWorkflowRunResult result = workflowRunService
@@ -164,7 +164,38 @@ public class WorkflowRunController implements DisposableBean {
         return ResponseEntity.ok().location(location).body(body);
     }
 
-    @GetMapping(path = "/api/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping({"/api/runs/paged", "/api/v1/runs/paged"})
+    @Operation(summary = "List workflow runs with bounded pagination and optional filters")
+    public ResponseEntity<com.sutra.api.web.PagedResponse<WorkflowRunResponse>> listRunsPaged(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int page,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int size,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) RunStatus status,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID workflowId) {
+        String tenantId = TenantAndTraceContext.currentTenantId();
+        List<WorkflowRunResponse> items = workflowRunService.listRunsPage(page, size, status, workflowId, tenantId)
+                .stream()
+                .map(WorkflowRunResponse::from)
+                .toList();
+        long total = workflowRunService.countRuns(status, workflowId, tenantId);
+        return ResponseEntity.ok(com.sutra.api.web.PagedResponse.of(items, page, size, total));
+    }
+
+    @GetMapping({"/api/tasks/dead-letter", "/api/v1/tasks/dead-letter"})
+    @Operation(summary = "List terminal FAILED tasks whose retry budget is exhausted (dead-letter view)")
+    public ResponseEntity<com.sutra.api.web.PagedResponse<WorkflowRunResponse.TaskSummaryResponse>> listDeadLetterTasks(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int page,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int size) {
+        String tenantId = TenantAndTraceContext.currentTenantId();
+        List<WorkflowRunResponse.TaskSummaryResponse> items = workflowRunService
+                .listDeadLetterTasks(page, size, tenantId)
+                .stream()
+                .map(WorkflowRunResponse.TaskSummaryResponse::from)
+                .toList();
+        long total = workflowRunService.countDeadLetterTasks(tenantId);
+        return ResponseEntity.ok(com.sutra.api.web.PagedResponse.of(items, page, size, total));
+    }
+
+    @GetMapping(path = {"/api/runs/{runId}/stream", "/api/v1/runs/{runId}/stream"}, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamRun(@PathVariable UUID runId) {
         WorkflowRunView initialRun = workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         List<ExecutionEventResponse> initialEvents = executionAuditQueryService.listEventsForRun(runId).stream()

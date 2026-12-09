@@ -9,6 +9,7 @@ import com.sutra.core.workflow.WorkflowDefinitionCache;
 import com.sutra.core.workflow.WorkflowDefinitionView;
 import com.sutra.core.workflow.WorkflowEdgeDefinition;
 import com.sutra.core.workflow.WorkflowEdgeView;
+import com.sutra.core.workflow.WorkflowInUseException;
 import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepDefinition;
 import com.sutra.core.workflow.WorkflowStepView;
@@ -163,11 +164,52 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
     @Override
     @Transactional(readOnly = true)
     public List<WorkflowDefinitionView> listWorkflows(int limit) {
-        int clampedLimit = Math.max(1, Math.min(limit, 100));
-        return workflowJpaRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, clampedLimit))
+        return listWorkflowsPage(0, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkflowDefinitionView> listWorkflowsPage(int page, int size) {
+        int safePage = Math.max(0, page);
+        int clampedSize = Math.max(1, Math.min(size, 100));
+        return workflowJpaRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(safePage, clampedSize))
                 .stream()
                 .map(this::toView)
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public WorkflowDefinitionView updateWorkflowDescription(UUID workflowId, String description) {
+        Objects.requireNonNull(workflowId, "workflowId must not be null");
+        WorkflowEntity entity = workflowJpaRepository.findWithGraphById(workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+        entity.setDescription(description != null ? description.trim() : null);
+        entity.setUpdatedAt(clock.instant());
+        WorkflowEntity saved = workflowJpaRepository.saveAndFlush(entity);
+        WorkflowDefinitionView view = toView(saved);
+        if (workflowDefinitionCache != null) {
+            workflowDefinitionCache.evict(workflowId);
+            workflowDefinitionCache.put(view);
+        }
+        return view;
+    }
+
+    @Override
+    @Transactional
+    public void deleteWorkflow(UUID workflowId) {
+        Objects.requireNonNull(workflowId, "workflowId must not be null");
+        WorkflowEntity entity = workflowJpaRepository.findById(workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+        try {
+            workflowJpaRepository.delete(entity);
+            workflowJpaRepository.flush();
+            if (workflowDefinitionCache != null) {
+                workflowDefinitionCache.evict(workflowId);
+            }
+        } catch (DataIntegrityViolationException ex) {
+            throw new WorkflowInUseException(workflowId);
+        }
     }
 
     @Override

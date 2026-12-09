@@ -39,4 +39,16 @@ public interface WorkflowCatalogService {
     default WorkflowDefinitionView archiveWorkflow(UUID workflowId) {
         throw new UnsupportedOperationException("archiveWorkflow is not implemented");
     }
+
+    default List<WorkflowDefinitionView> listWorkflowsPage(int page, int size) {
+        return listWorkflows(size);
+    }
+
+    default WorkflowDefinitionView updateWorkflowDescription(UUID workflowId, String description) {
+        throw new UnsupportedOperationException("updateWorkflowDescription is not implemented");
+    }
+
+    default void deleteWorkflow(UUID workflowId) {
+        throw new UnsupportedOperationException("deleteWorkflow is not implemented");
+    }
 }

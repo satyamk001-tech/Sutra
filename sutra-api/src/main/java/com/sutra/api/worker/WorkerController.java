@@ -21,7 +21,7 @@ import java.util.UUID;
  * REST endpoint exposing registered worker nodes and heartbeat liveness state.
  */
 @RestController
-@RequestMapping("/api/workers")
+@RequestMapping({"/api/workers", "/api/v1/workers"})
 @ConditionalOnProperty(prefix = "sutra.api.modules.workers", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Worker Fleet", description = "Inspect registered workers, supported task types, and heartbeat status")
 public class WorkerController {

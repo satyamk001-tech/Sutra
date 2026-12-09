@@ -1,6 +1,7 @@
 package com.sutra.api.scheduler;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
+import com.sutra.api.web.SutraSecurityConfig;
 import com.sutra.core.scheduler.InvalidScheduleException;
 import com.sutra.core.scheduler.MisfirePolicy;
 import com.sutra.core.scheduler.ScheduleNotFoundException;
@@ -30,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = ScheduleController.class)
-@Import(SutraApiExceptionHandler.class)
+@Import({SutraApiExceptionHandler.class, SutraSecurityConfig.class})
 class ScheduleControllerWebMvcTest {
 
     @Autowired

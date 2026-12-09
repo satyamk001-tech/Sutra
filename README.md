@@ -74,30 +74,40 @@ sutra/
 
 ## Control Plane API & Observability Surface
 
+All REST resources support both `/api/**` and versioned `/api/v1/**` route prefixes:
+
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `GET` | `/api/workflows` | List registered workflow DAG definitions |
-| `POST` | `/api/workflows` | Register a validated, versioned workflow DAG definition |
-| `GET` | `/api/workflows/{workflowId}` | Retrieve a workflow definition, steps, edges, and retry policies |
-| `POST` | `/api/workflows/{workflowId}/archive` | Archive a workflow definition to block new runs |
-| `GET` | `/api/runs` | List recent workflow runs (filterable by `status` & `workflowId`) |
-| `POST` | `/api/workflows/{workflowId}/runs` | Start a workflow run (supports `Idempotency-Key`) |
-| `GET` | `/api/runs/{runId}` | Inspect workflow run status and overall progress |
-| `GET` | `/api/runs/{runId}/tasks` | Inspect task states, lease metadata, and attempt history |
-| `GET` | `/api/runs/{runId}/events` | Inspect chronological execution audit events |
-| `GET` | `/api/runs/{runId}/stream` | Stream real-time Server-Sent Events (`run-snapshot`) for an active run |
-| `POST` | `/api/tasks/{taskId}/retry` | Manually retry a terminal `FAILED` task and unblock eligible descendants |
-| `POST` | `/api/runs/{runId}/cancel` | Cooperatively cancel an active workflow run |
-| `POST` | `/api/runs/{runId}/compensate` | Trigger an idempotent reverse-order Saga compensation run |
-| `POST` | `/api/workflows/{workflowId}/schedules` | Register a recurring `CRON` or delayed workflow schedule |
-| `GET` | `/api/schedules` | List registered workflow schedules and misfire policies |
-| `GET` | `/api/schedules/{scheduleId}` | Inspect a schedule definition and next trigger state |
-| `POST` | `/api/schedules/{scheduleId}/pause` | Pause an active workflow schedule |
-| `POST` | `/api/schedules/{scheduleId}/resume` | Resume a paused workflow schedule |
-| `GET` | `/api/workers` | List registered workers, capacities, and heartbeat status |
-| `GET` | `/api/outbox/stats` | Count unpublished `execution_events` in the transactional outbox |
-| `POST` | `/api/outbox/relay` | Manually sweep a batch of pending outbox events (`batchSize`) |
-| `GET` | `/actuator/prometheus` | Expose JVM, Hikari, and SUTRA Micrometer metrics (`sutra.workflows.count`, `sutra.workers.active`, `sutra.outbox.pending`) |
+| `POST` | `/api/v1/auth/register` | Register a least-privilege `VIEWER` account (`BCrypt`) |
+| `POST` | `/api/v1/auth/login` | Authenticate credentials and issue HS256 JWT + refresh token (5-attempt lockout) |
+| `POST` | `/api/v1/auth/refresh` | Rotate refresh token and issue a fresh JWT (with reuse-family revocation) |
+| `POST` | `/api/v1/auth/logout` | Revoke an active refresh token |
+| `GET` | `/api/v1/workflows` (`/paged`) | List registered workflow DAG definitions (or bounded `PagedResponse`) |
+| `POST` | `/api/v1/workflows` | Register a validated, versioned workflow DAG definition |
+| `GET` | `/api/v1/workflows/{workflowId}` | Retrieve a workflow definition, steps, edges, and retry policies |
+| `PATCH` | `/api/v1/workflows/{workflowId}` | Update workflow description metadata |
+| `DELETE` | `/api/v1/workflows/{workflowId}` | Delete an unreferenced workflow (`409` if referenced by runs/schedules) |
+| `POST` | `/api/v1/workflows/{workflowId}/archive` | Archive a workflow definition to block new runs |
+| `GET` | `/api/v1/runs` (`/paged`) | List recent workflow runs (filterable by `status` & `workflowId`, tenant-scoped) |
+| `POST` | `/api/v1/workflows/{workflowId}/runs` | Start a workflow run (supports `Idempotency-Key`) |
+| `GET` | `/api/v1/runs/{runId}` | Inspect workflow run status and overall progress |
+| `GET` | `/api/v1/runs/{runId}/tasks` | Inspect task states, lease metadata, and attempt history |
+| `GET` | `/api/v1/runs/{runId}/events` | Inspect chronological execution audit events |
+| `GET` | `/api/v1/runs/{runId}/stream` | Stream real-time Server-Sent Events (`run-snapshot`) for an active run |
+| `GET` | `/api/v1/tasks/dead-letter` | List terminal `FAILED` tasks with exhausted retry budgets |
+| `POST` | `/api/v1/tasks/{taskId}/retry` | Manually retry a terminal `FAILED` task and unblock eligible descendants |
+| `POST` | `/api/v1/runs/{runId}/cancel` | Cooperatively cancel an active workflow run |
+| `POST` | `/api/v1/runs/{runId}/compensate` | Trigger an idempotent reverse-order Saga compensation run |
+| `POST` | `/api/v1/workflows/{workflowId}/schedules` | Register a recurring `CRON` or delayed workflow schedule |
+| `GET` | `/api/v1/schedules` | List registered workflow schedules and misfire policies |
+| `GET` | `/api/v1/schedules/{scheduleId}` | Inspect a schedule definition and next trigger state |
+| `POST` | `/api/v1/schedules/{scheduleId}/pause` | Pause an active workflow schedule |
+| `POST` | `/api/v1/schedules/{scheduleId}/resume` | Resume a paused workflow schedule |
+| `GET` | `/api/v1/workers` | List registered workers, capacities, and heartbeat status |
+| `GET` | `/api/v1/outbox/stats` | Count `PENDING` and `DEAD_LETTERED` events in the transactional outbox |
+| `POST` | `/api/v1/outbox/relay` | Manually sweep a batch of pending outbox events (`batchSize`) |
+| `GET` / `POST` | `/api/v1/outbox/dead-letters` (`/replay`) | Inspect and replay `DEAD_LETTERED` outbox events |
+| `GET` | `/actuator/prometheus` | Expose JVM, Hikari, and SUTRA Micrometer metrics (`ADMIN` required when secured) |
 
 ---
 
@@ -169,7 +179,7 @@ k6 run benchmarks/k6/order-workflow-load.js
 kubectl apply -k deploy/k8s
 ```
 
-Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` (and/or `SUTRA_OIDC_HMAC_SECRET=<secret>` with `SUTRA_RBAC_ENABLED=true`) on `sutra-api` to protect all `/api/**` routes with `X-Sutra-Api-Key` / HS256 OIDC `Authorization: Bearer <jwt>`, role enforcement (`ADMIN`, `OPERATOR`, `VIEWER`), `X-Sutra-Tenant-Id` scoping, and W3C `traceparent` propagation. Control-plane roles can also be extracted selectively via `--spring.profiles.active=workflow-service`, `scheduler-service`, or `relay-service`.
+Set `SUTRA_SECURITY_ENABLED=true`, `SUTRA_OIDC_HMAC_SECRET=<32+-byte-secret>`, and `SUTRA_RBAC_ENABLED=true` (plus optional `SUTRA_API_KEY=<secret>` / `SUTRA_OIDC_PREVIOUS_HMAC_SECRET=<old-secret>` for key rotation) on `sutra-api` to enforce Spring Security stateless `SecurityFilterChain`, `/api/v1/auth/*` (`BCrypt` registration, 5-attempt lockout login, refresh rotation/revocation), server-derived RBAC (`ADMIN`, `OPERATOR`, `VIEWER`), cross-tenant IDOR isolation, token-bucket rate limiting (`429`), SSRF-hardened webhook dispatch, and `ADMIN`-gated `/actuator/prometheus` & OpenAPI endpoints. See [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) for the STRIDE threat model and remediation status. Control-plane roles can also be extracted selectively via `--spring.profiles.active=workflow-service`, `scheduler-service`, or `relay-service`.
 
 ---
 

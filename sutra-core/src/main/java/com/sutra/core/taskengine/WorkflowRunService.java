@@ -110,4 +110,26 @@ public interface WorkflowRunService {
         }
         return compensateRun(runId);
     }
+
+    default List<WorkflowRunView> listRunsPage(
+            int page,
+            int size,
+            RunStatus status,
+            UUID workflowId,
+            String tenantId
+    ) {
+        return listRecentRuns(size, status, workflowId, tenantId);
+    }
+
+    default long countRuns(RunStatus status, UUID workflowId, String tenantId) {
+        return 0L;
+    }
+
+    default List<TaskView> listDeadLetterTasks(int page, int size, String tenantId) {
+        return List.of();
+    }
+
+    default long countDeadLetterTasks(String tenantId) {
+        return 0L;
+    }
 }

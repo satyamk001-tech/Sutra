@@ -24,7 +24,7 @@ import java.util.UUID;
  * REST endpoints for registering and inspecting workflow DAG definitions.
  */
 @RestController
-@RequestMapping("/api/workflows")
+@RequestMapping({"/api/workflows", "/api/v1/workflows"})
 @ConditionalOnProperty(prefix = "sutra.api.modules.workflows", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Workflow Definitions", description = "Register and retrieve versioned workflow DAG definitions")
 public class WorkflowController {
@@ -67,5 +67,37 @@ public class WorkflowController {
     public ResponseEntity<WorkflowResponse> archiveWorkflow(@PathVariable UUID workflowId) {
         WorkflowDefinitionView archived = workflowCatalogService.archiveWorkflow(workflowId);
         return ResponseEntity.ok(WorkflowResponse.from(archived));
+    }
+
+    @GetMapping("/paged")
+    @Operation(summary = "List workflow definitions with bounded pagination")
+    public ResponseEntity<com.sutra.api.web.PagedResponse<WorkflowResponse>> listWorkflowsPaged(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int page,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "20") int size) {
+        List<WorkflowResponse> items = workflowCatalogService.listWorkflowsPage(page, size).stream()
+                .map(WorkflowResponse::from)
+                .toList();
+        long total = workflowCatalogService.countWorkflows();
+        return ResponseEntity.ok(com.sutra.api.web.PagedResponse.of(items, page, size, total));
+    }
+
+    @org.springframework.web.bind.annotation.PatchMapping("/{workflowId}")
+    @Operation(summary = "Update a workflow definition's description")
+    public ResponseEntity<WorkflowResponse> updateWorkflow(
+            @PathVariable UUID workflowId,
+            @Valid @RequestBody UpdateWorkflowRequest request) {
+        WorkflowDefinitionView updated = workflowCatalogService.updateWorkflowDescription(workflowId, request.description());
+        return ResponseEntity.ok(WorkflowResponse.from(updated));
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/{workflowId}")
+    @Operation(summary = "Delete an unreferenced workflow definition")
+    public ResponseEntity<Void> deleteWorkflow(@PathVariable UUID workflowId) {
+        workflowCatalogService.deleteWorkflow(workflowId);
+        return ResponseEntity.noContent().build();
+    }
+
+    public record UpdateWorkflowRequest(
+            @jakarta.validation.constraints.Size(max = 1000) String description) {
     }
 }

@@ -1,6 +1,7 @@
 package com.sutra.api.outbox;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
+import com.sutra.api.web.SutraSecurityConfig;
 import com.sutra.contracts.model.AggregateType;
 import com.sutra.contracts.model.OutboxStatus;
 import com.sutra.core.eventsaudit.ExecutionEventView;
@@ -24,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = OutboxController.class)
-@Import(SutraApiExceptionHandler.class)
+@Import({SutraApiExceptionHandler.class, SutraSecurityConfig.class})
 class OutboxControllerWebMvcTest {
 
     @Autowired

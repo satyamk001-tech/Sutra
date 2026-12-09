@@ -200,6 +200,19 @@ public class JdbcWorkflowRunDao {
     }
 
     public List<WorkflowRunView> findRecentRuns(int limit, RunStatus status, UUID workflowId, String tenantId) {
+        return findRecentRunsPage(0, limit, status, workflowId, tenantId);
+    }
+
+    public List<WorkflowRunView> findRecentRunsPage(
+            int page,
+            int size,
+            RunStatus status,
+            UUID workflowId,
+            String tenantId
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        int offset = safePage * safeSize;
         StringBuilder sql = new StringBuilder("""
                         SELECT id,
                                workflow_id,
@@ -228,10 +241,11 @@ public class JdbcWorkflowRunDao {
         if (tenantId != null && !tenantId.isBlank()) {
             sql.append("\nAND tenant_id = :tenantId");
         }
-        sql.append("\nORDER BY created_at DESC\nLIMIT :limit");
+        sql.append("\nORDER BY created_at DESC\nLIMIT :limit OFFSET :offset");
 
         JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString())
-                .param("limit", limit);
+                .param("limit", safeSize)
+                .param("offset", offset);
         if (status != null) {
             spec = spec.param("status", status.name());
         }
@@ -264,6 +278,77 @@ public class JdbcWorkflowRunDao {
                         rs.getString("traceparent")
                 ))
                 .list();
+    }
+
+    public long countRuns(RunStatus status, UUID workflowId, String tenantId) {
+        StringBuilder sql = new StringBuilder("SELECT count(*) FROM workflow_runs WHERE 1 = 1");
+        if (status != null) {
+            sql.append(" AND status = :status");
+        }
+        if (workflowId != null) {
+            sql.append(" AND workflow_id = :workflowId");
+        }
+        if (tenantId != null && !tenantId.isBlank()) {
+            sql.append(" AND tenant_id = :tenantId");
+        }
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString());
+        if (status != null) {
+            spec = spec.param("status", status.name());
+        }
+        if (workflowId != null) {
+            spec = spec.param("workflowId", workflowId);
+        }
+        if (tenantId != null && !tenantId.isBlank()) {
+            spec = spec.param("tenantId", tenantId);
+        }
+        Long count = spec.query(Long.class).single();
+        return count != null ? count : 0L;
+    }
+
+    public List<TaskView> findDeadLetterTasks(int page, int size, String tenantId) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        StringBuilder sql = new StringBuilder("""
+                        SELECT t.id, t.run_id, t.step_id, t.step_key, t.task_type, t.status,
+                               t.input_payload::text AS input_payload_text,
+                               t.output_payload::text AS output_payload_text,
+                               t.attempt_count, t.max_attempts, t.backoff_strategy, t.backoff_seconds,
+                               t.backoff_multiplier, t.timeout_seconds, t.remaining_dependencies, t.fencing_token,
+                               t.claimed_by_worker_id, t.lease_expires_at, t.last_heartbeat_at, t.next_attempt_at,
+                               t.last_error, t.created_at, t.started_at, t.finished_at, t.updated_at
+                        FROM tasks t
+                        JOIN workflow_runs r ON r.id = t.run_id
+                        WHERE t.status = 'FAILED'
+                        """);
+        if (tenantId != null && !tenantId.isBlank()) {
+            sql.append("\nAND r.tenant_id = :tenantId");
+        }
+        sql.append("\nORDER BY t.finished_at DESC NULLS LAST, t.updated_at DESC\nLIMIT :limit OFFSET :offset");
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString())
+                .param("limit", safeSize)
+                .param("offset", safePage * safeSize);
+        if (tenantId != null && !tenantId.isBlank()) {
+            spec = spec.param("tenantId", tenantId);
+        }
+        return spec.query((rs, rowNum) -> mapTaskRow(rs, List.of())).list();
+    }
+
+    public long countDeadLetterTasks(String tenantId) {
+        StringBuilder sql = new StringBuilder("""
+                        SELECT count(*)
+                        FROM tasks t
+                        JOIN workflow_runs r ON r.id = t.run_id
+                        WHERE t.status = 'FAILED'
+                        """);
+        if (tenantId != null && !tenantId.isBlank()) {
+            sql.append(" AND r.tenant_id = :tenantId");
+        }
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString());
+        if (tenantId != null && !tenantId.isBlank()) {
+            spec = spec.param("tenantId", tenantId);
+        }
+        Long count = spec.query(Long.class).single();
+        return count != null ? count : 0L;
     }
 
     public Optional<WorkflowRunView> findRunById(UUID runId) {

@@ -11,16 +11,25 @@ import {
 } from '../types/sutra';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const apiKey = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_api_key') : null;
+  const credential = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_api_key') : null;
   const tenantId = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_tenant_id') : null;
-  const role = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_role') : null;
+  const authHeaders: Record<string, string> = {};
+  if (credential) {
+    const trimmed = credential.trim();
+    if (trimmed.startsWith('Bearer ')) {
+      authHeaders.Authorization = trimmed;
+    } else if (trimmed.split('.').length === 3) {
+      authHeaders.Authorization = `Bearer ${trimmed}`;
+    } else {
+      authHeaders['X-Sutra-Api-Key'] = trimmed;
+    }
+  }
   const response = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(apiKey ? { 'X-Sutra-Api-Key': apiKey } : {}),
+      ...authHeaders,
       ...(tenantId ? { 'X-Sutra-Tenant-Id': tenantId } : {}),
-      ...(role ? { 'X-Sutra-Role': role } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -159,5 +168,19 @@ export const sutraApiClient = {
   relayOutbox: (batchSize = 50) =>
     requestJson<OutboxRelayResponse>(`/api/outbox/relay?batchSize=${batchSize}`, {
       method: 'POST',
+    }),
+
+  login: (username: string, password: string) =>
+    requestJson<{
+      tokenType: string;
+      accessToken: string;
+      expiresInSeconds: number;
+      refreshToken: string;
+      username: string;
+      role: string;
+      tenantId: string;
+    }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
     }),
 };

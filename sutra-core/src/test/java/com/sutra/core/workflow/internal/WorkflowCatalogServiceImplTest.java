@@ -7,6 +7,7 @@ import com.sutra.core.workflow.DuplicateWorkflowVersionException;
 import com.sutra.core.workflow.RegisterWorkflowCommand;
 import com.sutra.core.workflow.WorkflowDefinitionView;
 import com.sutra.core.workflow.WorkflowEdgeDefinition;
+import com.sutra.core.workflow.WorkflowInUseException;
 import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepDefinition;
 import org.junit.jupiter.api.BeforeEach;
@@ -150,5 +151,39 @@ class WorkflowCatalogServiceImplTest {
         assertThat(first.updatedAt()).isEqualTo(FIXED_NOW);
         assertThat(second.status()).isEqualTo(WorkflowStatus.ARCHIVED);
         verify(workflowJpaRepository).saveAndFlush(entity);
+    }
+
+    @Test
+    void updatesWorkflowDescriptionAndPersistsTimestamp() {
+        UUID workflowId = UUID.randomUUID();
+        WorkflowEntity entity = new WorkflowEntity("order-workflow", 1, "Old description", WorkflowStatus.ACTIVE);
+        when(workflowJpaRepository.findWithGraphById(workflowId)).thenReturn(Optional.of(entity));
+        when(workflowJpaRepository.saveAndFlush(entity)).thenReturn(entity);
+
+        WorkflowDefinitionView updated = service.updateWorkflowDescription(workflowId, "New description");
+
+        assertThat(updated.description()).isEqualTo("New description");
+        assertThat(updated.updatedAt()).isEqualTo(FIXED_NOW);
+        verify(workflowJpaRepository).saveAndFlush(entity);
+    }
+
+    @Test
+    void deletesUnreferencedWorkflowAndTranslatesForeignKeyViolationToWorkflowInUse() {
+        UUID freeId = UUID.randomUUID();
+        WorkflowEntity freeEntity = new WorkflowEntity("free-workflow", 1, null, WorkflowStatus.ACTIVE);
+        when(workflowJpaRepository.findById(freeId)).thenReturn(Optional.of(freeEntity));
+
+        service.deleteWorkflow(freeId);
+        verify(workflowJpaRepository).delete(freeEntity);
+        verify(workflowJpaRepository).flush();
+
+        UUID inUseId = UUID.randomUUID();
+        WorkflowEntity inUseEntity = new WorkflowEntity("busy-workflow", 1, null, WorkflowStatus.ACTIVE);
+        when(workflowJpaRepository.findById(inUseId)).thenReturn(Optional.of(inUseEntity));
+        org.mockito.Mockito.doThrow(new DataIntegrityViolationException("fk_runs_workflow"))
+                .when(workflowJpaRepository).flush();
+
+        assertThatThrownBy(() -> service.deleteWorkflow(inUseId))
+                .isInstanceOf(WorkflowInUseException.class);
     }
 }

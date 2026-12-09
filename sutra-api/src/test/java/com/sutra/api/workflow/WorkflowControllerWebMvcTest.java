@@ -1,6 +1,7 @@
 package com.sutra.api.workflow;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
+import com.sutra.api.web.SutraSecurityConfig;
 import com.sutra.contracts.model.RetryPolicy;
 import com.sutra.contracts.model.WorkflowStatus;
 import com.sutra.core.workflow.DuplicateWorkflowVersionException;
@@ -8,6 +9,7 @@ import com.sutra.core.workflow.InvalidWorkflowDefinitionException;
 import com.sutra.core.workflow.WorkflowCatalogService;
 import com.sutra.core.workflow.WorkflowDefinitionView;
 import com.sutra.core.workflow.WorkflowEdgeView;
+import com.sutra.core.workflow.WorkflowInUseException;
 import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepView;
 import org.junit.jupiter.api.Test;
@@ -25,15 +27,19 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = WorkflowController.class)
-@Import(SutraApiExceptionHandler.class)
+@Import({SutraApiExceptionHandler.class, SutraSecurityConfig.class})
 class WorkflowControllerWebMvcTest {
 
     @Autowired
@@ -239,5 +245,40 @@ class WorkflowControllerWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(workflowId.toString()))
                 .andExpect(jsonPath("$.status").value("ARCHIVED"));
+    }
+
+    @Test
+    void updatesAndDeletesWorkflowViaV1RoutesAndSanitizesUnhandledExceptions() throws Exception {
+        UUID workflowId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-10T01:00:00Z");
+
+        when(workflowCatalogService.updateWorkflowDescription(workflowId, "Updated summary"))
+                .thenReturn(new WorkflowDefinitionView(
+                        workflowId, "order-workflow", 1, "Updated summary", WorkflowStatus.ACTIVE,
+                        now.minusSeconds(60), now, List.of(), List.of()));
+
+        mockMvc.perform(patch("/api/v1/workflows/{id}", workflowId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"description\":\"Updated summary\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.description").value("Updated summary"));
+
+        mockMvc.perform(delete("/api/v1/workflows/{id}", workflowId))
+                .andExpect(status().isNoContent());
+        verify(workflowCatalogService).deleteWorkflow(workflowId);
+
+        UUID busyId = UUID.randomUUID();
+        doThrow(new WorkflowInUseException(busyId)).when(workflowCatalogService).deleteWorkflow(busyId);
+        mockMvc.perform(delete("/api/v1/workflows/{id}", busyId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:sutra:problem:workflow-in-use"));
+
+        UUID crashId = UUID.randomUUID();
+        when(workflowCatalogService.getWorkflow(crashId))
+                .thenThrow(new IllegalStateException("internal jdbc password leak must stay hidden"));
+        mockMvc.perform(get("/api/v1/workflows/{id}", crashId))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.type").value("urn:sutra:problem:internal-error"))
+                .andExpect(jsonPath("$.detail").value("An unexpected internal error occurred"));
     }
 }

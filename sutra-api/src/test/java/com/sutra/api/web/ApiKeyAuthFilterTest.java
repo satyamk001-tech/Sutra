@@ -38,7 +38,7 @@ class ApiKeyAuthFilterTest {
         filter.doFilter(missingKey, deniedRes, new MockFilterChain());
         assertThat(deniedRes.getStatus()).isEqualTo(HttpServletResponse.SC_UNAUTHORIZED);
         assertThat(deniedRes.getContentType()).isEqualTo("application/problem+json");
-        assertThat(deniedRes.getContentAsString()).contains("Missing or invalid X-Sutra-Api-Key header");
+        assertThat(deniedRes.getContentAsString()).contains("Missing or invalid authentication credentials");
 
         MockHttpServletRequest headerKey = new MockHttpServletRequest("GET", "/api/workflows");
         headerKey.addHeader(ApiKeyAuthFilter.API_KEY_HEADER, "sutra-secret-token");
@@ -115,6 +115,37 @@ class ApiKeyAuthFilterTest {
         MockHttpServletResponse opArchiveRes = new MockHttpServletResponse();
         filter.doFilter(opArchive, opArchiveRes, new MockFilterChain());
         assertThat(opArchiveRes.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+        TenantAndTraceContext.clear();
+    }
+
+    @Test
+    void protectsPrometheusDocsAndSwaggerBehindAdminRoleWhenSecurityEnabled() throws Exception {
+        String secret = "sutra-oidc-test-secret-at-least-32-bytes-long";
+        long futureExp = java.time.Instant.now().plusSeconds(300).getEpochSecond();
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(
+                true, "valid-key", true, "ADMIN", secret, "https://auth.sutra.local",
+                tools.jackson.databind.json.JsonMapper.builder().build());
+
+        MockHttpServletRequest unauthProm = new MockHttpServletRequest("GET", "/actuator/prometheus");
+        MockHttpServletResponse unauthPromRes = new MockHttpServletResponse();
+        filter.doFilter(unauthProm, unauthPromRes, new MockFilterChain());
+        assertThat(unauthPromRes.getStatus()).isEqualTo(HttpServletResponse.SC_UNAUTHORIZED);
+
+        String operatorJwt = signHs256Jwt(secret,
+                "{\"sub\":\"op-1\",\"role\":\"OPERATOR\",\"tenant_id\":\"default\",\"iss\":\"https://auth.sutra.local\",\"exp\":" + futureExp + "}");
+        MockHttpServletRequest opDocs = new MockHttpServletRequest("GET", "/v3/api-docs");
+        opDocs.addHeader("Authorization", "Bearer " + operatorJwt);
+        MockHttpServletResponse opDocsRes = new MockHttpServletResponse();
+        filter.doFilter(opDocs, opDocsRes, new MockFilterChain());
+        assertThat(opDocsRes.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+
+        MockHttpServletRequest adminProm = new MockHttpServletRequest("GET", "/actuator/prometheus");
+        adminProm.addHeader("X-Sutra-Api-Key", "valid-key");
+        MockHttpServletResponse adminPromRes = new MockHttpServletResponse();
+        MockFilterChain adminChain = new MockFilterChain();
+        filter.doFilter(adminProm, adminPromRes, adminChain);
+        assertThat(adminPromRes.getStatus()).isEqualTo(HttpServletResponse.SC_OK);
+        assertThat(adminChain.getRequest()).isNotNull();
         TenantAndTraceContext.clear();
     }
 

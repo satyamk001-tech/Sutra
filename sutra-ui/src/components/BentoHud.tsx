@@ -33,6 +33,7 @@ import {
   WorkflowRunResponse,
   WorkerResponse,
 } from '../types/sutra';
+import { sutraApiClient } from '../api/sutraClient';
 
 interface BentoHudProps {
   mode: ControlPlaneMode;
@@ -190,9 +191,10 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [tenantIdDraft, setTenantIdDraft] = useState(() =>
     typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_tenant_id') ?? '') : ''
   );
-  const [roleDraft, setRoleDraft] = useState(() =>
-    typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_role') ?? '') : ''
-  );
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [passwordDraft, setPasswordDraft] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [relayingOutbox, setRelayingOutbox] = useState(false);
   const [outboxNotice, setOutboxNotice] = useState<string | null>(null);
 
@@ -245,16 +247,36 @@ export const BentoHud: React.FC<BentoHudProps> = ({
       } else {
         window.localStorage.removeItem('sutra_tenant_id');
       }
-      const trimmedRole = roleDraft.trim();
-      if (trimmedRole) {
-        window.localStorage.setItem('sutra_role', trimmedRole);
-      } else {
-        window.localStorage.removeItem('sutra_role');
-      }
+      window.localStorage.removeItem('sutra_role');
     }
+    setAuthError(null);
     setShowKeyModal(false);
     if (mode === 'live') {
       onRefreshLive();
+    }
+  };
+
+  const handlePasswordSignIn = async () => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      const auth = await sutraApiClient.login(usernameDraft.trim(), passwordDraft);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('sutra_api_key', auth.accessToken);
+        window.localStorage.setItem('sutra_tenant_id', auth.tenantId);
+        window.localStorage.removeItem('sutra_role');
+      }
+      setApiKeyDraft(auth.accessToken);
+      setTenantIdDraft(auth.tenantId);
+      setPasswordDraft('');
+      setShowKeyModal(false);
+      if (mode === 'live') {
+        onRefreshLive();
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-in failed');
+    } finally {
+      setAuthSubmitting(false);
     }
   };
 
@@ -1650,9 +1672,42 @@ export const BentoHud: React.FC<BentoHudProps> = ({
             </div>
 
             <div className="node-tag-meta">
-              Sent as <code>X-Sutra-Api-Key</code>, <code>X-Sutra-Tenant-Id</code>, and{' '}
-              <code>X-Sutra-Role</code> when enterprise security/RBAC is enabled.
+              Sign in with username/password (<code>/api/v1/auth/login</code>) or enter an{' '}
+              <code>X-Sutra-Api-Key</code> / Bearer JWT. Role is derived strictly from your
+              server-verified credential.
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <input
+                type="text"
+                className="live-select"
+                value={usernameDraft}
+                onChange={(e) => setUsernameDraft(e.target.value)}
+                placeholder="Username (for JWT sign-in)"
+              />
+              <input
+                type="password"
+                className="live-select"
+                value={passwordDraft}
+                onChange={(e) => setPasswordDraft(e.target.value)}
+                placeholder="Password"
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                disabled={authSubmitting || !usernameDraft.trim() || !passwordDraft}
+                onClick={handlePasswordSignIn}
+              >
+                {authSubmitting ? 'Signing in...' : 'Sign In (JWT)'}
+              </button>
+            </div>
+
+            {authError && (
+              <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600 }}>{authError}</div>
+            )}
 
             <input
               type="password"
@@ -1661,26 +1716,13 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               onChange={(e) => setApiKeyDraft(e.target.value)}
               placeholder="X-Sutra-Api-Key or Bearer JWT"
             />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '8px' }}>
-              <input
-                type="text"
-                className="live-select"
-                value={tenantIdDraft}
-                onChange={(e) => setTenantIdDraft(e.target.value)}
-                placeholder="Tenant ID (default)"
-              />
-              <select
-                className="live-select"
-                value={roleDraft}
-                onChange={(e) => setRoleDraft(e.target.value)}
-                aria-label="RBAC Role"
-              >
-                <option value="">Role: Auto</option>
-                <option value="ADMIN">ADMIN</option>
-                <option value="OPERATOR">OPERATOR</option>
-                <option value="VIEWER">VIEWER</option>
-              </select>
-            </div>
+            <input
+              type="text"
+              className="live-select"
+              value={tenantIdDraft}
+              onChange={(e) => setTenantIdDraft(e.target.value)}
+              placeholder="Tenant ID (default)"
+            />
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button

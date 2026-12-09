@@ -21,7 +21,7 @@ import java.util.UUID;
  * REST endpoints for inspecting outbox lag, dead-letter events, and triggering relay/replay sweeps.
  */
 @RestController
-@RequestMapping("/api/outbox")
+@RequestMapping({"/api/outbox", "/api/v1/outbox"})
 @ConditionalOnProperty(prefix = "sutra.api.modules.outbox", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Outbox Relay", description = "Inspect transactional outbox backlog, DLQ entries, and manually flush/replay events")
 public class OutboxController {

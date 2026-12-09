@@ -1,5 +1,6 @@
 package com.sutra.api.web;
 
+import com.sutra.api.auth.JwtTokenService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,26 +13,26 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.Base64;
-import java.util.Locale;
-import java.util.Set;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 
 /**
  * Control-plane authentication and RBAC filter supporting constant-time API keys with
- * server-configured role assignment (never trusting caller role headers), HS256 OIDC JWT
- * verification, role enforcement ({@code ADMIN}, {@code OPERATOR}, {@code VIEWER}), and
- * verified JWT {@code tenant_id} claim locking.
+ * server-configured role assignment, HS256 OIDC JWT verification (including rotated keys),
+ * Spring {@link SecurityContextHolder} binding, role enforcement ({@code ADMIN}, {@code OPERATOR},
+ * {@code VIEWER}), and protection of `/api/**`, `/api/v1/**`, `/actuator/prometheus`, `/v3/api-docs/**`,
+ * and `/swagger-ui/**`.
  */
 @Component
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -39,15 +40,12 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(ApiKeyAuthFilter.class);
     public static final String API_KEY_HEADER = "X-Sutra-Api-Key";
     private static final String BEARER_PREFIX = "Bearer ";
-    private static final Base64.Decoder URL_DECODER = Base64.getUrlDecoder();
 
     private final boolean enabled;
     private final byte[] expectedKeyBytes;
     private final String configuredApiKeyRole;
     private final boolean rbacEnabled;
-    private final byte[] oidcHmacSecretBytes;
-    private final String expectedIssuer;
-    private final JsonMapper jsonMapper;
+    private final JwtTokenService jwtTokenService;
 
     public ApiKeyAuthFilter(boolean enabled, String apiKey) {
         this(enabled, apiKey, false, "ADMIN", "", "", JsonMapper.builder().build());
@@ -71,7 +69,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             @Value("${sutra.security.rbac-enabled:false}") boolean rbacEnabled,
             @Value("${sutra.security.api-key-role:ADMIN}") String apiKeyRole,
             @Value("${sutra.security.oidc.hmac-secret:}") String oidcHmacSecret,
-            @Value("${sutra.security.oidc.issuer:}") String expectedIssuer,
+            @Value("${sutra.security.oidc.issuer:https://sutra.local}") String expectedIssuer,
+            ObjectProvider<JwtTokenService> jwtTokenServiceProvider,
             ObjectProvider<JsonMapper> jsonMapperProvider
     ) {
         this(
@@ -79,11 +78,18 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 apiKey,
                 rbacEnabled,
                 apiKeyRole,
-                oidcHmacSecret,
-                expectedIssuer,
-                jsonMapperProvider != null
-                        ? jsonMapperProvider.getIfAvailable(() -> JsonMapper.builder().build())
-                        : JsonMapper.builder().build()
+                jwtTokenServiceProvider != null && jwtTokenServiceProvider.getIfAvailable() != null
+                        ? jwtTokenServiceProvider.getIfAvailable()
+                        : new JwtTokenService(
+                                oidcHmacSecret,
+                                "",
+                                expectedIssuer,
+                                Duration.ofMinutes(15),
+                                jsonMapperProvider != null
+                                        ? jsonMapperProvider.getIfAvailable(() -> JsonMapper.builder().build())
+                                        : JsonMapper.builder().build(),
+                                Clock.systemUTC()
+                        )
         );
     }
 
@@ -96,19 +102,39 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             String expectedIssuer,
             JsonMapper jsonMapper
     ) {
+        this(
+                enabled,
+                apiKey,
+                rbacEnabled,
+                apiKeyRole,
+                new JwtTokenService(
+                        oidcHmacSecret,
+                        "",
+                        expectedIssuer,
+                        Duration.ofMinutes(15),
+                        jsonMapper,
+                        Clock.systemUTC()
+                )
+        );
+    }
+
+    public ApiKeyAuthFilter(
+            boolean enabled,
+            String apiKey,
+            boolean rbacEnabled,
+            String apiKeyRole,
+            JwtTokenService jwtTokenService
+    ) {
         this.enabled = enabled;
         String normalizedKey = apiKey != null ? apiKey.trim() : "";
-        String normalizedOidc = oidcHmacSecret != null ? oidcHmacSecret.trim() : "";
-        if (enabled && normalizedKey.isEmpty() && normalizedOidc.isEmpty()) {
+        this.jwtTokenService = jwtTokenService;
+        if (enabled && normalizedKey.isEmpty() && (jwtTokenService == null || !jwtTokenService.isVerificationConfigured())) {
             throw new IllegalStateException(
                     "Configure sutra.security.api-key or sutra.security.oidc.hmac-secret when sutra.security.enabled=true");
         }
         this.expectedKeyBytes = normalizedKey.getBytes(StandardCharsets.UTF_8);
         this.rbacEnabled = rbacEnabled;
-        this.configuredApiKeyRole = parseRole(apiKeyRole);
-        this.oidcHmacSecretBytes = normalizedOidc.getBytes(StandardCharsets.UTF_8);
-        this.expectedIssuer = expectedIssuer != null ? expectedIssuer.trim() : "";
-        this.jsonMapper = jsonMapper != null ? jsonMapper : JsonMapper.builder().build();
+        this.configuredApiKeyRole = JwtTokenService.normalizeRole(apiKeyRole);
     }
 
     @Override
@@ -120,7 +146,16 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return true;
         }
         String path = request.getRequestURI();
-        return path == null || !path.startsWith("/api/");
+        if (path == null) {
+            return true;
+        }
+        if (path.startsWith("/api/auth/") || path.startsWith("/api/v1/auth/")) {
+            return true;
+        }
+        return !path.startsWith("/api/")
+                && !path.startsWith("/actuator/prometheus")
+                && !path.startsWith("/v3/api-docs")
+                && !path.startsWith("/swagger-ui");
     }
 
     @Override
@@ -138,7 +173,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                     HttpServletResponse.SC_UNAUTHORIZED,
                     "urn:sutra:problem:unauthorized",
                     "Unauthorized",
-                    "Missing or invalid X-Sutra-Api-Key header"
+                    "Missing or invalid authentication credentials"
             );
             return;
         }
@@ -150,7 +185,15 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             response.setHeader(TenantAndTraceFilter.TENANT_HEADER, principal.tenantId());
         }
 
-        if (rbacEnabled && !isAuthorized(principal.role(), request.getMethod(), request.getRequestURI())) {
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                principal.subject(),
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + principal.role()))
+        );
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+
+        if ((rbacEnabled || isPrivilegedOpsEndpoint(request.getRequestURI()))
+                && !isAuthorized(principal.role(), request.getMethod(), request.getRequestURI())) {
             log.warn("SECURITY_EVENT=RBAC_DENIED role={} method={} uri={} tenantId={}",
                     principal.role(), request.getMethod(), request.getRequestURI(),
                     TenantAndTraceContext.currentTenantId());
@@ -165,7 +208,11 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        filterChain.doFilter(request, response);
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     private AuthPrincipal authenticate(HttpServletRequest request) {
@@ -177,101 +224,42 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 expectedKeyBytes,
                 presentedKey.getBytes(StandardCharsets.UTF_8)
         )) {
-            return new AuthPrincipal(configuredApiKeyRole, null);
+            return new AuthPrincipal("api-key-client", configuredApiKeyRole, null);
         }
-        if (oidcHmacSecretBytes.length > 0 && presentedKey.chars().filter(c -> c == '.').count() == 2) {
-            return verifyHs256Jwt(presentedKey);
+        if (jwtTokenService != null && presentedKey.chars().filter(c -> c == '.').count() == 2) {
+            JwtTokenService.VerifiedJwtClaims claims = jwtTokenService.verifyAccessToken(presentedKey);
+            if (claims != null) {
+                return new AuthPrincipal(claims.subject(), claims.role(), claims.tenantId());
+            }
         }
         return null;
     }
 
-    private AuthPrincipal verifyHs256Jwt(String jwt) {
-        try {
-            String[] parts = jwt.split("\\.");
-            if (parts.length != 3) {
-                return null;
-            }
-            String signingInput = parts[0] + "." + parts[1];
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(oidcHmacSecretBytes, "HmacSHA256"));
-            byte[] expectedSig = mac.doFinal(signingInput.getBytes(StandardCharsets.UTF_8));
-            byte[] actualSig = URL_DECODER.decode(parts[2]);
-            if (!MessageDigest.isEqual(expectedSig, actualSig)) {
-                return null;
-            }
-
-            JsonNode header = jsonMapper.readTree(URL_DECODER.decode(parts[0]));
-            if (!"HS256".equalsIgnoreCase(header.path("alg").asString(""))) {
-                return null;
-            }
-
-            JsonNode claims = jsonMapper.readTree(URL_DECODER.decode(parts[1]));
-            if (!claims.hasNonNull("exp")) {
-                return null;
-            }
-            long expEpoch = claims.get("exp").asLong(0L);
-            if (Instant.now().getEpochSecond() >= expEpoch) {
-                return null;
-            }
-            if (!expectedIssuer.isEmpty() && !expectedIssuer.equals(claims.path("iss").asString(""))) {
-                return null;
-            }
-
-            String role = resolveJwtRole(claims);
-            String tenantId = claims.path("tenant_id").asString(null);
-            return new AuthPrincipal(role, (tenantId != null && !tenantId.isBlank()) ? tenantId.trim() : null);
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
-    private static String resolveJwtRole(JsonNode claims) {
-        if (claims.hasNonNull("role")) {
-            return parseRole(claims.get("role").asString());
-        }
-        JsonNode rolesNode = claims.get("roles");
-        if (rolesNode != null && rolesNode.isArray()) {
-            Set<String> found = new java.util.HashSet<>();
-            rolesNode.forEach(item -> found.add(parseRole(item.asString(""))));
-            if (found.contains("ADMIN")) {
-                return "ADMIN";
-            }
-            if (found.contains("OPERATOR")) {
-                return "OPERATOR";
-            }
-            if (found.contains("VIEWER")) {
-                return "VIEWER";
-            }
-        }
-        return "VIEWER";
-    }
-
-    private static String parseRole(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return "VIEWER";
-        }
-        String upper = raw.trim().toUpperCase(Locale.ROOT);
-        if ("ADMIN".equals(upper) || "OPERATOR".equals(upper) || "VIEWER".equals(upper)) {
-            return upper;
-        }
-        return "VIEWER";
+    private static boolean isPrivilegedOpsEndpoint(String path) {
+        return path != null && (path.startsWith("/actuator/prometheus")
+                || path.startsWith("/v3/api-docs")
+                || path.startsWith("/swagger-ui"));
     }
 
     private static boolean isAuthorized(String role, String method, String path) {
         if ("ADMIN".equals(role)) {
             return true;
         }
+        if (isPrivilegedOpsEndpoint(path)) {
+            return false;
+        }
         if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) {
             return true;
         }
         if ("OPERATOR".equals(role)) {
-            if ("/api/workflows".equals(path)) {
+            if ("/api/workflows".equals(path) || "/api/v1/workflows".equals(path)) {
                 return false;
             }
-            if (path.startsWith("/api/workflows/") && path.endsWith("/archive")) {
+            if ((path.startsWith("/api/workflows/") || path.startsWith("/api/v1/workflows/"))
+                    && path.endsWith("/archive")) {
                 return false;
             }
-            return true;
+            return !"DELETE".equalsIgnoreCase(method) && !"PATCH".equalsIgnoreCase(method);
         }
         return false;
     }
@@ -304,6 +292,6 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         );
     }
 
-    private record AuthPrincipal(String role, String tenantId) {
+    private record AuthPrincipal(String subject, String role, String tenantId) {
     }
 }

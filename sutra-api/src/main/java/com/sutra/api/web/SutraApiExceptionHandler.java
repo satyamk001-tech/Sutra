@@ -1,5 +1,6 @@
 package com.sutra.api.web;
 
+import com.sutra.api.auth.AuthException;
 import com.sutra.core.scheduler.InvalidScheduleException;
 import com.sutra.core.scheduler.ScheduleNotFoundException;
 import com.sutra.core.taskengine.InvalidRunStateException;
@@ -9,7 +10,10 @@ import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
 import com.sutra.core.workflow.DuplicateWorkflowVersionException;
 import com.sutra.core.workflow.InvalidWorkflowDefinitionException;
+import com.sutra.core.workflow.WorkflowInUseException;
 import com.sutra.core.workflow.WorkflowNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -29,6 +33,25 @@ import java.util.List;
  */
 @RestControllerAdvice
 public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(SutraApiExceptionHandler.class);
+
+    @ExceptionHandler(AuthException.class)
+    ProblemDetail handleAuthException(AuthException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), ex.getMessage());
+        problem.setType(URI.create(ex.getProblemType()));
+        problem.setTitle(ex.getTitle());
+        return problem;
+    }
+
+    @ExceptionHandler(WorkflowInUseException.class)
+    ProblemDetail handleWorkflowInUse(WorkflowInUseException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:workflow-in-use"));
+        problem.setTitle("Workflow has dependent runs or schedules");
+        problem.setProperty("workflowId", ex.getWorkflowId().toString());
+        return problem;
+    }
 
     @ExceptionHandler(InvalidWorkflowDefinitionException.class)
     ProblemDetail handleInvalidWorkflow(InvalidWorkflowDefinitionException ex) {
@@ -151,5 +174,17 @@ public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setTitle("Request validation failed");
         problem.setProperty("violations", violations);
         return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
+    }
+
+    @ExceptionHandler(Exception.class)
+    ProblemDetail handleUnexpectedException(Exception ex) {
+        log.error("Unhandled control-plane exception", ex);
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "An unexpected internal error occurred"
+        );
+        problem.setType(URI.create("urn:sutra:problem:internal-error"));
+        problem.setTitle("Internal Server Error");
+        return problem;
     }
 }

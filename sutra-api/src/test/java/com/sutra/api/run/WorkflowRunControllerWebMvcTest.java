@@ -1,6 +1,7 @@
 package com.sutra.api.run;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
+import com.sutra.api.web.SutraSecurityConfig;
 import com.sutra.contracts.model.AggregateType;
 import com.sutra.contracts.model.AttemptStatus;
 import com.sutra.contracts.model.OutboxStatus;
@@ -41,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = WorkflowRunController.class)
-@Import(SutraApiExceptionHandler.class)
+@Import({SutraApiExceptionHandler.class, SutraSecurityConfig.class})
 class WorkflowRunControllerWebMvcTest {
 
     @Autowired
@@ -438,5 +439,52 @@ class WorkflowRunControllerWebMvcTest {
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
                         .header("X-Sutra-Tenant-Id", "tenant-b"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listsPagedRunsAndDeadLetterTasksViaV1Routes() throws Exception {
+        UUID workflowId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-10T01:00:00Z");
+
+        when(workflowRunService.listRunsPage(1, 5, RunStatus.FAILED, workflowId, "tenant-a"))
+                .thenReturn(List.of(new WorkflowRunView(
+                        runId, workflowId, RunStatus.FAILED, "API", "k1",
+                        jsonMapper.createObjectNode(), null, "boom", 2L,
+                        now, now, now, null, List.of(), "tenant-a", null
+                )));
+        when(workflowRunService.countRuns(RunStatus.FAILED, workflowId, "tenant-a")).thenReturn(11L);
+
+        mockMvc.perform(get("/api/v1/runs/paged")
+                        .header("X-Sutra-Tenant-Id", "tenant-a")
+                        .param("page", "1")
+                        .param("size", "5")
+                        .param("status", "FAILED")
+                        .param("workflowId", workflowId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(runId.toString()))
+                .andExpect(jsonPath("$.totalElements").value(11))
+                .andExpect(jsonPath("$.totalPages").value(3))
+                .andExpect(jsonPath("$.hasNext").value(true));
+
+        when(workflowRunService.listDeadLetterTasks(0, 10, "tenant-a"))
+                .thenReturn(List.of(new TaskView(
+                        taskId, runId, UUID.randomUUID(), "charge-card", "payment.charge",
+                        TaskStatus.FAILED, jsonMapper.createObjectNode(), null, 3,
+                        RetryPolicy.defaults(), 0, 2L, null, null, null, null, "gateway timeout",
+                        now, now, now, now, List.of()
+                )));
+        when(workflowRunService.countDeadLetterTasks("tenant-a")).thenReturn(1L);
+
+        mockMvc.perform(get("/api/v1/tasks/dead-letter")
+                        .header("X-Sutra-Tenant-Id", "tenant-a")
+                        .param("page", "0")
+                        .param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(taskId.toString()))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.hasNext").value(false));
     }
 }

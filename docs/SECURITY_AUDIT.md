@@ -1,7 +1,7 @@
 # SUTRA — Application Security Assessment & STRIDE Threat Model
 
 > **Assessment Scope:** Full repository static & configuration audit of `sutra-contracts`, `sutra-core`, `sutra-api`, `sutra-worker`, `sutra-ui`, `deploy/k8s`, `compose.yaml`, `Dockerfile`, and `.github/workflows/ci.yml`.
-> **Status:** Baseline Audit Report (No theoretical vulnerabilities claimed without code/config evidence).
+> **Status:** Post-Sprint 2 Hardening Update — Findings 1–4 **REMEDIATED** and covered by automated tests; Findings 5–6 scheduled for infrastructure/CI hardening.
 
 ---
 
@@ -106,15 +106,14 @@ However, **three High-severity** and **four Medium/Low-severity** security gaps 
 
 ---
 
-## 6. Security Remediation Roadmap (Prioritized by Risk)
+## 6. Security Remediation Status & Roadmap
 
-1. **Remediation Phase 1 (Containment — Critical/High):**
-   - Harden `HttpWebhookTaskHandler` & `WebhookOutboxPublisher` (IPv6 ULA / CGNAT blocks, pinned IP resolution, capped `64 KiB` response streaming).
-   - Remove client-spoofable `X-Sutra-Role` elevation on static API keys; introduce Spring Security (`SecurityFilterChain`) + `users` table (BCrypt) + `/api/v1/auth/login` JWT issuance + refresh rotation/revocation.
-   - Enforce `tenantId` ownership checks across `WorkflowRunService` / `ScheduleService` (eliminating cross-tenant BOLA/IDOR) + add regression tests.
-2. **Remediation Phase 2 (API & Edge Hardening — Medium):**
-   - Protect `/actuator/prometheus` and `/v3/api-docs`; implement token-bucket `RateLimitFilter` (`429`) and sanitized `@ExceptionHandler(Exception.class)`.
-   - Harden `sutra-ui` container (non-root unprivileged nginx + CSP/security headers) and Kustomize/Compose container security contexts (`readOnlyRootFilesystem`, `drop: ["ALL"]`, resource limits).
-3. **Remediation Phase 3 (Supply Chain, CI & Infrastructure — Medium/Low):**
-   - Pin CI actions to commit SHAs with minimal `permissions: contents: read`, add `gitleaks` secret scanning and `trivy` dependency/image scanning in `.github/workflows/ci.yml`.
-   - Separate Flyway DDL role vs least-privilege runtime DML DB role and document mTLS/SASL Kafka & Redis AUTH setup.
+### Completed Hardening (Sprint 1 & Sprint 2)
+- **Finding 1 (`[HIGH]`) — REMEDIATED:** Removed client-supplied `X-Sutra-Role` spoofing on API-key auth (`ApiKeyAuthFilter` binds roles strictly from `sutra.security.api-key-role` or server-verified HS256 JWT `role` claims); integrated Spring Security stateless `SecurityFilterChain`, `BCryptPasswordEncoder(12)`, Flyway `V6__users_tokens_and_dlq.sql` (`users`, `refresh_tokens`), `/api/v1/auth/{register,login,refresh,logout}`, 5-attempt temporary lockout (`423`), refresh-token rotation + reuse revocation across all user sessions, dual-key JWT rotation (`sutra.security.oidc.previous-hmac-secret`), and removed role override selector from `sutra-ui`.
+- **Finding 2 (`[HIGH]`) — REMEDIATED:** Enforced cross-tenant ownership isolation (`*ForTenant` in `WorkflowRunService` and `ScheduleService`, scoping list/get/tasks/events/stream/retry/cancel/compensate/schedule operations to the verified caller `tenantId`).
+- **Finding 3 (`[HIGH]`) — REMEDIATED:** Implemented `OutboundUrlValidator` blocking loopback, private RFC1918, link-local (`169.254.0.0/16`), IPv6 ULA (`fc00::/7`), and CGNAT (`100.64.0.0/10`) targets, DNS-pinned IP validation, and `64 KiB` bounded response streaming in `HttpWebhookTaskHandler`.
+- **Finding 4 (`[MEDIUM]`) — REMEDIATED:** Protected `/actuator/prometheus`, `/v3/api-docs/**`, and `/swagger-ui/**` behind `ADMIN` authentication when `sutra.security.enabled=true` (keeping `/actuator/health/**` open for probes); added bounded LRU per-`(tenantId, remoteAddr)` token-bucket `RateLimitFilter` (`429 Too Many Requests`, `Retry-After`, `X-RateLimit-Remaining`), Tomcat request size limits (`1MB`), and sanitized `500` catch-all `ProblemDetail` (`urn:sutra:problem:internal-error`) in `SutraApiExceptionHandler`.
+
+### Remaining Infrastructure & Supply-Chain Roadmap (Sprint 3)
+1. **Container & Edge Hardening (Finding 5 — `[MEDIUM]`):** Switch `sutra-ui` to unprivileged non-root nginx (port 8080), add strict CSP & HTTP security headers in `nginx.conf`, and tighten `compose.yaml` / `deploy/k8s` security contexts (`readOnlyRootFilesystem`, `cap_drop: ALL`, startup secret guards).
+2. **CI/CD & Database Least-Privilege (Finding 6 — `[LOW]`):** Pin GitHub Actions by commit SHA with `permissions: contents: read`, integrate `gitleaks` + `trivy` scans in `.github/workflows/ci.yml`, separate DDL migrator vs runtime DML PostgreSQL roles, and document mTLS/SASL Kafka & Redis ACL/TLS setup.

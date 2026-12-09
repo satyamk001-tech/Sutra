@@ -83,4 +83,21 @@ sutra:
     rbac-enabled: ${SUTRA_RBAC_ENABLED:false}
     oidc:
       hmac-secret: ${SUTRA_OIDC_HMAC_SECRET:}
-      issuer: ${SUTRA_OIDC_ISSUER:}
+      previous-hmac-secret: ${SUTRA_OIDC_PREVIOUS_HMAC_SECRET:}
+      issuer: ${SUTRA_OIDC_ISSUER:https://sutra.local}
+    jwt:
+      access-ttl: ${SUTRA_JWT_ACCESS_TTL:15m}
+      refresh-ttl: ${SUTRA_JWT_REFRESH_TTL:7d}
+    lockout:
+      max-attempts: ${SUTRA_LOCKOUT_MAX_ATTEMPTS:5}
+      duration: ${SUTRA_LOCKOUT_DURATION:15m}
+    rate-limit:
+      enabled: ${SUTRA_RATE_LIMIT_ENABLED:true}
+      capacity: ${SUTRA_RATE_LIMIT_CAPACITY:200}
+      refill-per-second: ${SUTRA_RATE_LIMIT_REFILL_PER_SECOND:50}
+
+server:
+  max-http-request-header-size: 16KB
+  tomcat:
+    max-swallow-size: 1MB
+    max-http-form-post-size: 1MB
