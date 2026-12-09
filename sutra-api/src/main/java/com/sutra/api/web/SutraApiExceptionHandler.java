@@ -1,0 +1,83 @@
+package com.sutra.api.web;
+
+import com.sutra.core.workflow.DuplicateWorkflowVersionException;
+import com.sutra.core.workflow.InvalidWorkflowDefinitionException;
+import com.sutra.core.workflow.WorkflowNotFoundException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import java.net.URI;
+import java.util.List;
+
+/**
+ * Translates domain and validation failures into RFC 9457 {@link ProblemDetail} responses.
+ */
+@RestControllerAdvice
+public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
+
+    @ExceptionHandler(InvalidWorkflowDefinitionException.class)
+    ProblemDetail handleInvalidWorkflow(InvalidWorkflowDefinitionException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:invalid-workflow-definition"));
+        problem.setTitle("Invalid workflow definition");
+        problem.setProperty("violations", ex.getViolations());
+        return problem;
+    }
+
+    @ExceptionHandler(DuplicateWorkflowVersionException.class)
+    ProblemDetail handleDuplicateWorkflowVersion(DuplicateWorkflowVersionException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:duplicate-workflow-version"));
+        problem.setTitle("Workflow version already exists");
+        problem.setProperty("workflowName", ex.getWorkflowName());
+        problem.setProperty("version", ex.getVersion());
+        return problem;
+    }
+
+    @ExceptionHandler(WorkflowNotFoundException.class)
+    ProblemDetail handleWorkflowNotFound(WorkflowNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:workflow-not-found"));
+        problem.setTitle("Workflow not found");
+        problem.setProperty("workflowId", ex.getWorkflowId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:invalid-request"));
+        problem.setTitle("Invalid request parameter");
+        problem.setProperty("violations", List.of(ex.getMessage()));
+        return problem;
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request
+    ) {
+        List<String> violations = ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                .toList();
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Request validation failed"
+        );
+        problem.setType(URI.create("urn:sutra:problem:validation-failed"));
+        problem.setTitle("Request validation failed");
+        problem.setProperty("violations", violations);
+        return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
+    }
+}

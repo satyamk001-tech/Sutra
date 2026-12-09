@@ -1,6 +1,9 @@
 spring:
   application:
     name: sutra-api
+  mvc:
+    problemdetails:
+      enabled: true
   docker:
     compose:
       lifecycle-management: start-only
