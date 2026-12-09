@@ -85,7 +85,9 @@ public class WorkerTaskExecutor implements DisposableBean {
 
         Thread executionThread = Thread.currentThread();
         AtomicBoolean leaseLostOrCancelled = new AtomicBoolean(false);
+        AtomicBoolean timedOut = new AtomicBoolean(false);
         long intervalMs = Math.max(100L, properties.getLeaseHeartbeatInterval().toMillis());
+        long timeoutMs = Math.max(1000L, task.timeoutSeconds() * 1000L);
 
         ScheduledFuture<?> heartbeatFuture = heartbeatScheduler.scheduleAtFixedRate(
                 () -> sendHeartbeat(workerId, task, leaseLostOrCancelled, executionThread),
@@ -94,13 +96,36 @@ public class WorkerTaskExecutor implements DisposableBean {
                 TimeUnit.MILLISECONDS
         );
 
+        ScheduledFuture<?> timeoutFuture = heartbeatScheduler.schedule(
+                () -> {
+                    if (!leaseLostOrCancelled.get() && timedOut.compareAndSet(false, true)) {
+                        log.warn("Task {} (token={}) exceeded step timeout of {}s; interrupting execution",
+                                task.taskId(), task.fencingToken(), task.timeoutSeconds());
+                        executionThread.interrupt();
+                    }
+                },
+                timeoutMs,
+                TimeUnit.MILLISECONDS
+        );
+
         try {
             TaskResult result = handler.execute(context);
             heartbeatFuture.cancel(false);
+            timeoutFuture.cancel(false);
 
             if (leaseLostOrCancelled.get()) {
                 log.info("Skipping completion for task {} (token={}) because lease was lost or run cancelled",
                         task.taskId(), task.fencingToken());
+                return;
+            }
+            if (timedOut.get()) {
+                reportFailureSafely(
+                        task,
+                        workerId,
+                        "Task execution exceeded step timeout of " + task.timeoutSeconds() + "s",
+                        null,
+                        true
+                );
                 return;
             }
 
@@ -113,17 +138,35 @@ public class WorkerTaskExecutor implements DisposableBean {
             }
         } catch (TaskExecutionException ex) {
             heartbeatFuture.cancel(false);
-            reportFailureSafely(task, workerId, ex.getMessage(), stackTraceToString(ex), ex.isRetryable());
-        } catch (Exception ex) {
-            heartbeatFuture.cancel(false);
+            timeoutFuture.cancel(false);
             if (leaseLostOrCancelled.get()) {
                 log.info("Aborted execution of task {} (token={}) after lease loss or cancellation",
                         task.taskId(), task.fencingToken());
                 return;
             }
+            reportFailureSafely(task, workerId, ex.getMessage(), stackTraceToString(ex), ex.isRetryable());
+        } catch (Exception ex) {
+            heartbeatFuture.cancel(false);
+            timeoutFuture.cancel(false);
+            if (leaseLostOrCancelled.get()) {
+                log.info("Aborted execution of task {} (token={}) after lease loss or cancellation",
+                        task.taskId(), task.fencingToken());
+                return;
+            }
+            if (timedOut.get()) {
+                reportFailureSafely(
+                        task,
+                        workerId,
+                        "Task execution exceeded step timeout of " + task.timeoutSeconds() + "s",
+                        stackTraceToString(ex),
+                        true
+                );
+                return;
+            }
             reportFailureSafely(task, workerId, ex.getMessage(), stackTraceToString(ex), true);
         } finally {
             heartbeatFuture.cancel(false);
+            timeoutFuture.cancel(false);
             Thread.interrupted();
         }
     }

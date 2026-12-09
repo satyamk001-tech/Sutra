@@ -23,8 +23,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -162,6 +164,54 @@ class WorkerTaskExecutorTest {
         executor.executeClaimedTask(workerId, claimed(taskId, runId, "slow.task", 1L));
 
         verify(taskDispatchService).renewLease(eq(taskId), eq(workerId), eq(1L), any());
+    }
+
+    @Test
+    void failsTaskAsRetryableWhenExecutionExceedsStepTimeoutSeconds() {
+        UUID workerId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+
+        lenient().when(taskDispatchService.renewLease(eq(taskId), eq(workerId), eq(1L), any()))
+                .thenReturn(HeartbeatResult.renewed(RunStatus.RUNNING, Instant.now().plusSeconds(30)));
+
+        TaskHandler timedOutHandler = new TaskHandler() {
+            @Override
+            public String taskType() {
+                return "timed.slow";
+            }
+
+            @Override
+            public TaskResult execute(TaskContext context) {
+                try {
+                    Thread.sleep(2500L);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                return TaskResult.success("{\"late\":true}");
+            }
+        };
+
+        executor = new WorkerTaskExecutor(
+                new TaskHandlerRegistry(List.of(timedOutHandler)),
+                taskDispatchService,
+                properties
+        );
+        ClaimedTask shortTimeoutTask = new ClaimedTask(
+                taskId, runId, "step-timeout", "timed.slow", "{}",
+                1, 3, 1L, Instant.now().plusSeconds(30), 1
+        );
+
+        executor.executeClaimedTask(workerId, shortTimeoutTask);
+
+        verify(taskDispatchService).failTask(
+                eq(taskId),
+                eq(workerId),
+                eq(1L),
+                argThat(msg -> msg.contains("timeout of 1s")),
+                any(),
+                eq(true)
+        );
     }
 
     private static ClaimedTask claimed(UUID taskId, UUID runId, String taskType, long fencingToken) {

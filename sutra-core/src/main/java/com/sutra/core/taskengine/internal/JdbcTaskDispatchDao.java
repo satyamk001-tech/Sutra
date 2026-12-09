@@ -79,7 +79,8 @@ public class JdbcTaskDispatchDao {
                                   t.attempt_count,
                                   t.max_attempts,
                                   t.fencing_token,
-                                  t.lease_expires_at
+                                  t.lease_expires_at,
+                                  t.timeout_seconds
                         """)
                 .param("supportedTaskTypes", textArrayParam(supportedTaskTypes))
                 .param("workerId", workerId)
@@ -93,7 +94,8 @@ public class JdbcTaskDispatchDao {
                         rs.getInt("attempt_count"),
                         rs.getInt("max_attempts"),
                         rs.getLong("fencing_token"),
-                        rs.getTimestamp("lease_expires_at").toInstant()
+                        rs.getTimestamp("lease_expires_at").toInstant(),
+                        rs.getInt("timeout_seconds")
                 ))
                 .optional();
     }
