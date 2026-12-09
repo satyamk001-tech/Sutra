@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sutra-api
+  namespace: sutra
+spec:
+  selector:
+    app: sutra-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sutra-api
+  namespace: sutra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sutra-api
+  template:
+    metadata:
+      labels:
+        app: sutra-api
+    spec:
+      containers:
+        - name: sutra-api
+          image: sutra-api:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: sutra-config
+            - secretRef:
+                name: sutra-secrets
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 25
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi

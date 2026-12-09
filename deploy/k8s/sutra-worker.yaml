@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sutra-worker
+  namespace: sutra
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sutra-worker
+  template:
+    metadata:
+      labels:
+        app: sutra-worker
+    spec:
+      containers:
+        - name: sutra-worker
+          image: sutra-worker:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: sutra-config
+            - secretRef:
+                name: sutra-secrets
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi

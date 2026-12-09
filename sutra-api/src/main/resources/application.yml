@@ -51,3 +51,6 @@ sutra:
     enabled: true
     poll-interval: 1s
     batch-size: 50
+  security:
+    enabled: false
+    api-key: ${SUTRA_API_KEY:}

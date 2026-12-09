@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sutra-ui
+  namespace: sutra
+spec:
+  selector:
+    app: sutra-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sutra-ui
+  namespace: sutra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sutra-ui
+  template:
+    metadata:
+      labels:
+        app: sutra-ui
+    spec:
+      containers:
+        - name: sutra-ui
+          image: sutra-ui:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

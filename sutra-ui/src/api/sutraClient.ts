@@ -8,10 +8,12 @@ import {
 } from '../types/sutra';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const apiKey = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_api_key') : null;
   const response = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(apiKey ? { 'X-Sutra-Api-Key': apiKey } : {}),
       ...(init?.headers ?? {}),
     },
   });

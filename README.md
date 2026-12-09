@@ -155,6 +155,15 @@ To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required), t
 k6 run benchmarks/k6/order-workflow-load.js
 ```
 
+### Option C: Kubernetes (Kustomize) & Optional API Key Security
+
+```bash
+# Deploy PostgreSQL 18 StatefulSet, sutra-api, sutra-worker (2 replicas), and sutra-ui
+kubectl apply -k deploy/k8s
+```
+
+Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` on `sutra-api` to protect all `/api/**` routes with `X-Sutra-Api-Key` / `Authorization: Bearer <secret>` validation (returning RFC 9457 `401` JSON on invalid/missing keys).
+
 ---
 
 ## Roadmap
