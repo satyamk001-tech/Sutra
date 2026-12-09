@@ -3,9 +3,19 @@ package com.sutra.core.workflow;
 import java.util.UUID;
 
 /**
- * Public boundary facade for querying registered workflow definitions.
+ * Public boundary facade for registering and querying workflow definitions.
  */
 public interface WorkflowCatalogService {
+
+    /**
+     * Validates the workflow DAG via iterative topological sort and persists an immutable definition version.
+     */
+    WorkflowDefinitionView registerWorkflow(RegisterWorkflowCommand command);
+
+    /**
+     * Loads a registered workflow definition along with its steps and directed dependency edges.
+     */
+    WorkflowDefinitionView getWorkflow(UUID workflowId);
 
     /**
      * Checks whether a workflow definition with the given identifier exists.

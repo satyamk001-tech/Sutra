@@ -1,0 +1,174 @@
+package com.sutra.core.workflow.internal;
+
+import com.sutra.contracts.model.RetryPolicy;
+import com.sutra.contracts.model.WorkflowStatus;
+import com.sutra.core.workflow.DuplicateWorkflowVersionException;
+import com.sutra.core.workflow.RegisterWorkflowCommand;
+import com.sutra.core.workflow.WorkflowCatalogService;
+import com.sutra.core.workflow.WorkflowDefinitionView;
+import com.sutra.core.workflow.WorkflowEdgeDefinition;
+import com.sutra.core.workflow.WorkflowEdgeView;
+import com.sutra.core.workflow.WorkflowNotFoundException;
+import com.sutra.core.workflow.WorkflowStepDefinition;
+import com.sutra.core.workflow.WorkflowStepView;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Transactional service coordinating DAG validation and immutable workflow definition persistence.
+ */
+@Service
+public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
+
+    private final WorkflowJpaRepository workflowJpaRepository;
+    private final WorkflowDagValidator workflowDagValidator;
+    private final Clock clock;
+
+    public WorkflowCatalogServiceImpl(
+            WorkflowJpaRepository workflowJpaRepository,
+            WorkflowDagValidator workflowDagValidator,
+            Clock clock
+    ) {
+        this.workflowJpaRepository = Objects.requireNonNull(
+                workflowJpaRepository, "workflowJpaRepository must not be null");
+        this.workflowDagValidator = Objects.requireNonNull(
+                workflowDagValidator, "workflowDagValidator must not be null");
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    @Override
+    @Transactional
+    public WorkflowDefinitionView registerWorkflow(RegisterWorkflowCommand command) {
+        workflowDagValidator.validateAndSort(command);
+
+        String workflowName = command.name().trim();
+        int resolvedVersion = command.version() != null
+                ? command.version()
+                : workflowJpaRepository.findMaxVersionByName(workflowName) + 1;
+
+        if (workflowJpaRepository.existsByNameAndVersion(workflowName, resolvedVersion)) {
+            throw new DuplicateWorkflowVersionException(workflowName, resolvedVersion);
+        }
+
+        Instant now = clock.instant();
+        String description = command.description() != null ? command.description().trim() : null;
+
+        WorkflowEntity workflow = new WorkflowEntity(workflowName, resolvedVersion, description, WorkflowStatus.ACTIVE);
+        workflow.setCreatedAt(now);
+        workflow.setUpdatedAt(now);
+
+        Map<String, WorkflowStepEntity> stepsByKey = new LinkedHashMap<>();
+        for (WorkflowStepDefinition stepDef : command.steps()) {
+            RetryPolicy policy = stepDef.retryPolicy() != null ? stepDef.retryPolicy() : RetryPolicy.defaults();
+            String stepKey = stepDef.stepKey().trim();
+
+            WorkflowStepEntity stepEntity = new WorkflowStepEntity(
+                    stepKey,
+                    stepDef.name().trim(),
+                    stepDef.taskType().trim(),
+                    stepDef.defaultConfig(),
+                    policy.maxAttempts(),
+                    policy.backoffStrategy(),
+                    policy.backoffSeconds(),
+                    policy.backoffMultiplier(),
+                    policy.timeoutSeconds()
+            );
+            stepEntity.setCreatedAt(now);
+            workflow.addStep(stepEntity);
+            stepsByKey.put(stepKey, stepEntity);
+        }
+
+        for (WorkflowEdgeDefinition edgeDef : command.edges()) {
+            WorkflowStepEntity fromStep = stepsByKey.get(edgeDef.fromStepKey().trim());
+            WorkflowStepEntity toStep = stepsByKey.get(edgeDef.toStepKey().trim());
+            WorkflowEdgeEntity edgeEntity = new WorkflowEdgeEntity(fromStep, toStep);
+            edgeEntity.setCreatedAt(now);
+            workflow.addEdge(edgeEntity);
+        }
+
+        try {
+            WorkflowEntity persisted = workflowJpaRepository.saveAndFlush(workflow);
+            return toView(persisted);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DuplicateWorkflowVersionException(workflowName, resolvedVersion);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public WorkflowDefinitionView getWorkflow(UUID workflowId) {
+        Objects.requireNonNull(workflowId, "workflowId must not be null");
+        return workflowJpaRepository.findWithGraphById(workflowId)
+                .map(this::toView)
+                .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsWorkflow(UUID workflowId) {
+        Objects.requireNonNull(workflowId, "workflowId must not be null");
+        return workflowJpaRepository.existsById(workflowId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long countWorkflows() {
+        return workflowJpaRepository.count();
+    }
+
+    private WorkflowDefinitionView toView(WorkflowEntity entity) {
+        List<WorkflowStepView> steps = entity.getSteps().stream()
+                .map(step -> new WorkflowStepView(
+                        step.getId(),
+                        step.getStepKey(),
+                        step.getName(),
+                        step.getTaskType(),
+                        step.getDefaultConfig(),
+                        new RetryPolicy(
+                                step.getMaxAttempts(),
+                                step.getBackoffStrategy(),
+                                step.getBackoffSeconds(),
+                                step.getBackoffMultiplier(),
+                                step.getTimeoutSeconds()
+                        ),
+                        step.getCreatedAt()
+                ))
+                .sorted(Comparator.comparing(WorkflowStepView::stepKey))
+                .toList();
+
+        List<WorkflowEdgeView> edges = entity.getEdges().stream()
+                .map(edge -> new WorkflowEdgeView(
+                        edge.getId(),
+                        edge.getFromStep().getId(),
+                        edge.getFromStep().getStepKey(),
+                        edge.getToStep().getId(),
+                        edge.getToStep().getStepKey(),
+                        edge.getCreatedAt()
+                ))
+                .sorted(Comparator.comparing(WorkflowEdgeView::fromStepKey)
+                        .thenComparing(WorkflowEdgeView::toStepKey))
+                .toList();
+
+        return new WorkflowDefinitionView(
+                entity.getId(),
+                entity.getName(),
+                entity.getVersion(),
+                entity.getDescription(),
+                entity.getStatus(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt(),
+                steps,
+                edges
+        );
+    }
+}

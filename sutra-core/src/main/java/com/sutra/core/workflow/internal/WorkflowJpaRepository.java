@@ -2,6 +2,8 @@ package com.sutra.core.workflow.internal;
 
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -15,4 +17,9 @@ public interface WorkflowJpaRepository extends JpaRepository<WorkflowEntity, UUI
     Optional<WorkflowEntity> findWithGraphById(UUID id);
 
     Optional<WorkflowEntity> findByNameAndVersion(String name, int version);
+
+    boolean existsByNameAndVersion(String name, int version);
+
+    @Query("SELECT COALESCE(MAX(w.version), 0) FROM WorkflowEntity w WHERE w.name = :name")
+    int findMaxVersionByName(@Param("name") String name);
 }
