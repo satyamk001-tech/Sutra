@@ -100,7 +100,7 @@ sutra/
 SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface supporting both interactive offline **Demo Simulation** (Diamond Flow, Retry Recovery, Failure Cascade + Manual Retry, Cancel Mid-Flight) and **Live API** polling against `sutra-api`:
 
 - **3D Isometric Topology Stage (Three.js):** Procedurally visualizes workflow DAGs as stepped alabaster pedestals connected by bundled dependency conduits—animating parallel fan-out/fan-in joins, JSONB output pulses moving downstream, active worker lease heartbeats, and crash-recovery states in real time.
-- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, and operator **Retry** / **Cancel** actions via `sutra-api`.
+- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, live **Worker Fleet** status, **Cron** schedules, custom DAG registration, parameterized **Run Payload** submission, and operator **Retry** / **Cancel** actions via `sutra-api` SSE streaming.
 
 ### Visual Direction & UI Concept Previews
 

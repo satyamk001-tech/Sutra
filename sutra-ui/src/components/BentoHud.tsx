@@ -47,7 +47,10 @@ interface BentoHudProps {
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
-  onStartRun: () => void;
+  onStartRun: (
+    customPayload?: Record<string, unknown>,
+    idempotencyKey?: string
+  ) => Promise<void> | void;
   onRetryTask: (taskId: string) => void;
   onCancelRun: () => void;
   onResetCamera: () => void;
@@ -137,6 +140,81 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [schedError, setSchedError] = useState<string | null>(null);
   const [submittingSched, setSubmittingSched] = useState(false);
   const [showWorkersModal, setShowWorkersModal] = useState(false);
+  const [showRunModal, setShowRunModal] = useState(false);
+  const [runInputJsonText, setRunInputJsonText] = useState(() =>
+    JSON.stringify({ orderId: 'ord-5001', amountCents: 14900, currency: 'USD' }, null, 2)
+  );
+  const [runIdempotencyKey, setRunIdempotencyKey] = useState('');
+  const [runModalError, setRunModalError] = useState<string | null>(null);
+  const [submittingRun, setSubmittingRun] = useState(false);
+
+  const loadRunPreset = (preset: 'standard' | 'fault' | 'slow') => {
+    setRunModalError(null);
+    if (preset === 'fault') {
+      setRunInputJsonText(
+        JSON.stringify(
+          {
+            orderId: `ord-${Date.now().toString().slice(-4)}`,
+            amountCents: 22500,
+            failOnStep: 'fraud-check',
+            retryable: false,
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    if (preset === 'slow') {
+      setRunInputJsonText(
+        JSON.stringify(
+          {
+            orderId: `ord-${Date.now().toString().slice(-4)}`,
+            amountCents: 18900,
+            simulateDelayMs: 1200,
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    setRunInputJsonText(
+      JSON.stringify(
+        {
+          orderId: `ord-${Date.now().toString().slice(-4)}`,
+          amountCents: 14900,
+          currency: 'USD',
+        },
+        null,
+        2
+      )
+    );
+  };
+
+  const handleCustomRunSubmit = async () => {
+    setRunModalError(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(runInputJsonText);
+    } catch {
+      setRunModalError('Invalid JSON syntax in run input payload.');
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setRunModalError('Run input payload must be a JSON object.');
+      return;
+    }
+    setSubmittingRun(true);
+    try {
+      await onStartRun(parsed as Record<string, unknown>, runIdempotencyKey);
+      setShowRunModal(false);
+    } catch (err) {
+      setRunModalError(err instanceof Error ? err.message : 'Failed to launch run');
+    } finally {
+      setSubmittingRun(false);
+    }
+  };
 
   const loadCustomPreset = (preset: 'order' | 'utility') => {
     setModalError(null);
@@ -487,9 +565,22 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           </button>
         )}
 
-        <button type="button" className="pill-btn primary" onClick={onStartRun}>
+        <button type="button" className="pill-btn primary" onClick={() => void onStartRun()}>
           <Plus size={14} /> New Run
         </button>
+
+        {mode === 'live' && (
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={() => {
+              setRunModalError(null);
+              setShowRunModal(true);
+            }}
+          >
+            Run Payload
+          </button>
+        )}
 
         {mode === 'live' && (
           <button type="button" className="pill-btn" onClick={onRefreshLive}>
@@ -551,6 +642,20 @@ export const BentoHud: React.FC<BentoHudProps> = ({
         </div>
 
         <div className="inspector-body">
+          {run.failureReason && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '12px',
+                background: 'rgba(254, 242, 242, 0.92)',
+                border: '1px solid rgba(252, 165, 165, 0.85)',
+                color: '#991b1b',
+                fontSize: '11.5px',
+              }}
+            >
+              <strong>Run Failure:</strong> {run.failureReason}
+            </div>
+          )}
           {selectedTask && (
             <>
               {selectedTask.lastError && (
@@ -1010,6 +1115,135 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {showRunModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.28)',
+            backdropFilter: 'blur(6px)',
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'auto',
+            zIndex: 50,
+            padding: '20px',
+          }}
+        >
+          <div
+            className="bento-glass"
+            style={{
+              width: 'min(540px, 95vw)',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                  POST /api/workflows/{workflow.id.slice(0, 8)}/runs
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '2px' }}>
+                  Start Run with Input Payload · {workflow.name}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowRunModal(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {runModalError && (
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  color: '#991b1b',
+                  background: 'rgba(254, 242, 242, 0.94)',
+                  border: '1px solid rgba(252, 165, 165, 0.8)',
+                  padding: '8px 10px',
+                  borderRadius: '10px',
+                }}
+              >
+                {runModalError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: '11px', padding: '5px 10px' }}
+                onClick={() => loadRunPreset('standard')}
+              >
+                Standard Order
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: '11px', padding: '5px 10px' }}
+                onClick={() => loadRunPreset('fault')}
+              >
+                Fault Injection (fraud-check)
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: '11px', padding: '5px 10px' }}
+                onClick={() => loadRunPreset('slow')}
+              >
+                Slow Step (1200ms)
+              </button>
+            </div>
+
+            <input
+              className="live-select"
+              value={runIdempotencyKey}
+              onChange={(e) => setRunIdempotencyKey(e.target.value)}
+              placeholder="Optional Idempotency-Key header (leave blank for none)"
+            />
+
+            <textarea
+              value={runInputJsonText}
+              onChange={(e) => setRunInputJsonText(e.target.value)}
+              spellCheck={false}
+              style={{
+                width: '100%',
+                height: '200px',
+                borderRadius: '14px',
+                border: '1px solid rgba(203, 213, 225, 0.85)',
+                background: 'rgba(248, 250, 252, 0.92)',
+                padding: '12px',
+                fontFamily: 'var(--mono)',
+                fontSize: '11.5px',
+                color: '#0f172a',
+                resize: 'vertical',
+              }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowRunModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="pill-btn primary"
+                onClick={() => void handleCustomRunSubmit()}
+                disabled={submittingRun}
+              >
+                {submittingRun ? 'Starting Run...' : 'Launch Run'}
+              </button>
             </div>
           </div>
         </div>

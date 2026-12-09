@@ -150,7 +150,10 @@ export const App: React.FC = () => {
     setSelectedStepKey('validate-payment');
   };
 
-  const handleStartRun = async () => {
+  const handleStartRun = async (
+    customPayload?: Record<string, unknown>,
+    idempotencyKey?: string
+  ) => {
     if (mode === 'demo') {
       const nextSeed = runSeed + 1;
       setRunSeed(nextSeed);
@@ -159,10 +162,15 @@ export const App: React.FC = () => {
       return;
     }
     try {
-      const created = await sutraApiClient.startRun(currentWorkflow.id, {
+      const payload = customPayload ?? {
         orderId: `ord-${Date.now().toString().slice(-4)}`,
         amountCents: 14900,
-      });
+      };
+      const created = await sutraApiClient.startRun(
+        currentWorkflow.id,
+        payload,
+        idempotencyKey?.trim() || undefined
+      );
       await loadLiveState(created.id);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Failed to start workflow run');
