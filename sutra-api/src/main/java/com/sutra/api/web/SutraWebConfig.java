@@ -1,7 +1,10 @@
 package com.sutra.api.web;
 
+import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
+import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -19,7 +22,13 @@ public class SutraWebConfig implements WebMvcConfigurer {
                 .info(new Info()
                         .title("SUTRA Workflow Orchestration API")
                         .version("0.1.0")
-                        .description("PostgreSQL-backed distributed DAG workflow registration, execution, and audit API"));
+                        .description("PostgreSQL-backed distributed DAG workflow registration, execution, and audit API"))
+                .components(new Components()
+                        .addSecuritySchemes("SutraApiKey", new SecurityScheme()
+                                .type(SecurityScheme.Type.APIKEY)
+                                .in(SecurityScheme.In.HEADER)
+                                .name(ApiKeyAuthFilter.API_KEY_HEADER)))
+                .addSecurityItem(new SecurityRequirement().addList("SutraApiKey"));
     }
 
     @Override

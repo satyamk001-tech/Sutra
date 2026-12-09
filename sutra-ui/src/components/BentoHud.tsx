@@ -379,6 +379,15 @@ export const BentoHud: React.FC<BentoHudProps> = ({
 
   const canCancel = run.status === 'RUNNING' || run.status === 'CREATED';
 
+  const startMs = run.startedAt ? Date.parse(run.startedAt) : Date.parse(run.createdAt);
+  const endMs = run.completedAt
+    ? Date.parse(run.completedAt)
+    : run.cancelledAt
+      ? Date.parse(run.cancelledAt)
+      : Date.now();
+  const elapsedMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0;
+  const runDurationLabel = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(1)}s` : `${elapsedMs}ms`;
+
   return (
     <div className="hud-overlay">
       {/* Top-Left Bento Telemetry Cluster */}
@@ -566,7 +575,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   {succeededCount}/{totalTasks}
                 </div>
                 <div style={{ fontSize: '11px', opacity: 0.85, marginTop: '2px' }}>
-                  Tasks Succeeded
+                  Tasks · {runDurationLabel}
                 </div>
               </div>
             </div>
@@ -599,6 +608,27 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               ))}
             </div>
           </div>
+        </div>
+
+        <div
+          className="bento-glass"
+          style={{
+            padding: '8px 12px',
+            borderRadius: '14px',
+            fontFamily: 'var(--mono)',
+            fontSize: '10.5px',
+            color: 'var(--ink-muted)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>Space Play</span>
+          <span>F Focus</span>
+          <span>R Reset</span>
+          <span>O Orbit</span>
+          <span>T Theme</span>
         </div>
       </div>
 
