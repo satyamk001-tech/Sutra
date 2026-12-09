@@ -59,4 +59,11 @@ public class WorkflowController {
         WorkflowDefinitionView workflow = workflowCatalogService.getWorkflow(workflowId);
         return ResponseEntity.ok(WorkflowResponse.from(workflow));
     }
+
+    @PostMapping("/{workflowId}/archive")
+    @Operation(summary = "Archive a workflow definition to prevent new runs")
+    public ResponseEntity<WorkflowResponse> archiveWorkflow(@PathVariable UUID workflowId) {
+        WorkflowDefinitionView archived = workflowCatalogService.archiveWorkflow(workflowId);
+        return ResponseEntity.ok(WorkflowResponse.from(archived));
+    }
 }

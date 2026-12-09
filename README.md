@@ -77,7 +77,8 @@ sutra/
 | `GET` | `/api/workflows` | List registered workflow DAG definitions |
 | `POST` | `/api/workflows` | Register a validated, versioned workflow DAG definition |
 | `GET` | `/api/workflows/{workflowId}` | Retrieve a workflow definition, steps, edges, and retry policies |
-| `GET` | `/api/runs` | List recent workflow runs |
+| `POST` | `/api/workflows/{workflowId}/archive` | Archive a workflow definition to block new runs |
+| `GET` | `/api/runs` | List recent workflow runs (filterable by `status` & `workflowId`) |
 | `POST` | `/api/workflows/{workflowId}/runs` | Start a workflow run (supports `Idempotency-Key`) |
 | `GET` | `/api/runs/{runId}` | Inspect workflow run status and overall progress |
 | `GET` | `/api/runs/{runId}/tasks` | Inspect task states, lease metadata, and attempt history |

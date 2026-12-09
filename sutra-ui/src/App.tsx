@@ -266,6 +266,16 @@ export const App: React.FC = () => {
     await loadLiveState();
   };
 
+  const handleArchiveWorkflow = async (workflowId: string) => {
+    try {
+      const archived = await sutraApiClient.archiveWorkflow(workflowId);
+      setActiveWorkflow(archived);
+      await loadLiveState(activeLiveRun?.id);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to archive workflow');
+    }
+  };
+
   const handleCreateSchedule = async (workflowId: string, payload: CreateSchedulePayload) => {
     await sutraApiClient.createSchedule(workflowId, payload);
     await loadLiveState(activeLiveRun?.id);
@@ -325,6 +335,7 @@ export const App: React.FC = () => {
         }}
         onSeedOrderWorkflow={handleSeedOrderWorkflow}
         onRegisterCustomWorkflow={handleRegisterCustomWorkflow}
+        onArchiveWorkflow={handleArchiveWorkflow}
         onCreateSchedule={handleCreateSchedule}
         onToggleSchedule={handleToggleSchedule}
         outboxPendingCount={outboxPendingCount}

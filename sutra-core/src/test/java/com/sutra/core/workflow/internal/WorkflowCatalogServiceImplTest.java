@@ -133,4 +133,22 @@ class WorkflowCatalogServiceImplTest {
 
         verify(workflowJpaRepository).findWithGraphById(missingId);
     }
+
+    @Test
+    void archivesActiveWorkflowAndRemainsIdempotentWhenAlreadyArchived() {
+        UUID workflowId = UUID.randomUUID();
+        WorkflowEntity entity = new WorkflowEntity("order-workflow", 1, "Order flow", WorkflowStatus.ACTIVE);
+        entity.setUpdatedAt(FIXED_NOW.minusSeconds(60));
+
+        when(workflowJpaRepository.findWithGraphById(workflowId)).thenReturn(Optional.of(entity));
+        when(workflowJpaRepository.saveAndFlush(entity)).thenReturn(entity);
+
+        WorkflowDefinitionView first = service.archiveWorkflow(workflowId);
+        WorkflowDefinitionView second = service.archiveWorkflow(workflowId);
+
+        assertThat(first.status()).isEqualTo(WorkflowStatus.ARCHIVED);
+        assertThat(first.updatedAt()).isEqualTo(FIXED_NOW);
+        assertThat(second.status()).isEqualTo(WorkflowStatus.ARCHIVED);
+        verify(workflowJpaRepository).saveAndFlush(entity);
+    }
 }

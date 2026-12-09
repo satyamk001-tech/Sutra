@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  Archive,
   Box,
   CalendarClock,
   Compass,
   Crosshair,
+  Download,
   ExternalLink,
   KeyRound,
   Moon,
@@ -50,6 +52,7 @@ interface BentoHudProps {
   onSelectLiveRun: (runId: string) => void;
   onSeedOrderWorkflow: () => void;
   onRegisterCustomWorkflow: (definition: unknown) => Promise<void>;
+  onArchiveWorkflow: (workflowId: string) => Promise<void>;
   onCreateSchedule: (workflowId: string, payload: CreateSchedulePayload) => Promise<void>;
   onToggleSchedule: (schedule: ScheduleResponse) => Promise<void>;
   outboxPendingCount: number;
@@ -114,6 +117,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onSelectLiveRun,
   onSeedOrderWorkflow,
   onRegisterCustomWorkflow,
+  onArchiveWorkflow,
   onCreateSchedule,
   onToggleSchedule,
   outboxPendingCount,
@@ -195,6 +199,28 @@ export const BentoHud: React.FC<BentoHudProps> = ({
     } finally {
       setRelayingOutbox(false);
     }
+  };
+
+  const handleExportSnapshot = () => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      mode,
+      workflow,
+      run,
+      events,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sutra-run-${run.id.slice(0, 8)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleSaveApiKey = () => {
@@ -425,6 +451,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 <h1 className="brand-title">SUTRA</h1>
                 <p className="brand-sub">
                   {workflow.name} · v{workflow.version}
+                  {workflow.status === 'ARCHIVED' ? ' · ARCHIVED' : ''}
                 </p>
               </div>
             </div>
@@ -485,17 +512,33 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 </div>
               )}
               {liveWorkflows.length > 0 && (
-                <select
-                  className="live-select"
-                  value={workflow.id}
-                  onChange={(e) => onSelectLiveWorkflow(e.target.value)}
-                >
-                  {liveWorkflows.map((wf) => (
-                    <option key={wf.id} value={wf.id}>
-                      {wf.name} (v{wf.version})
-                    </option>
-                  ))}
-                </select>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px' }}>
+                  <select
+                    className="live-select"
+                    value={workflow.id}
+                    onChange={(e) => onSelectLiveWorkflow(e.target.value)}
+                  >
+                    {liveWorkflows.map((wf) => (
+                      <option key={wf.id} value={wf.id}>
+                        {wf.name} (v{wf.version}){wf.status === 'ARCHIVED' ? ' [ARCHIVED]' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="pill-btn"
+                    disabled={workflow.status === 'ARCHIVED'}
+                    onClick={() => void onArchiveWorkflow(workflow.id)}
+                    title={
+                      workflow.status === 'ARCHIVED'
+                        ? 'Workflow version is already ARCHIVED'
+                        : 'Archive this workflow version to prevent new runs'
+                    }
+                    style={{ fontSize: '10.5px', padding: '5px 8px' }}
+                  >
+                    <Archive size={12} /> Archive
+                  </button>
+                </div>
               )}
               {(liveRuns.length > 0 || runStatusFilter !== 'ALL') && (
                 <div style={{ display: 'grid', gridTemplateColumns: '94px 1fr', gap: '6px' }}>
@@ -732,7 +775,17 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           </>
         )}
 
-        <button type="button" className="pill-btn primary" onClick={() => void onStartRun()}>
+        <button
+          type="button"
+          className="pill-btn primary"
+          disabled={mode === 'live' && workflow.status === 'ARCHIVED'}
+          title={
+            mode === 'live' && workflow.status === 'ARCHIVED'
+              ? 'Cannot start runs on an ARCHIVED workflow'
+              : 'Launch a new workflow run'
+          }
+          onClick={() => void onStartRun()}
+        >
           <Plus size={14} /> New Run
         </button>
 
@@ -740,6 +793,12 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           <button
             type="button"
             className="pill-btn"
+            disabled={workflow.status === 'ARCHIVED'}
+            title={
+              workflow.status === 'ARCHIVED'
+                ? 'Cannot start runs on an ARCHIVED workflow'
+                : 'Launch run with custom JSON payload and Idempotency-Key'
+            }
             onClick={() => {
               setRunModalError(null);
               setShowRunModal(true);
@@ -802,6 +861,15 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               </div>
             </div>
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ padding: '5px 9px', fontSize: '11px' }}
+                onClick={handleExportSnapshot}
+                title="Download workflow, run, and audit events JSON snapshot"
+              >
+                <Download size={12} /> JSON
+              </button>
               {selectedTask && (
                 <button
                   type="button"

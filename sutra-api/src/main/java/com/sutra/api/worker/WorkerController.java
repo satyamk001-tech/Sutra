@@ -3,6 +3,8 @@ package com.sutra.api.worker;
 import com.sutra.contracts.model.WorkerStatus;
 import com.sutra.core.workermanagement.WorkerRegistryService;
 import com.sutra.core.workermanagement.WorkerView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,6 +21,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/workers")
+@Tag(name = "Worker Fleet", description = "Inspect registered workers, supported task types, and heartbeat status")
 public class WorkerController {
 
     private final WorkerRegistryService workerRegistryService;
@@ -29,6 +32,7 @@ public class WorkerController {
     }
 
     @GetMapping
+    @Operation(summary = "List registered workers ordered by most recent registration")
     public ResponseEntity<List<WorkerResponse>> listWorkers(
             @RequestParam(name = "limit", defaultValue = "25") int limit
     ) {

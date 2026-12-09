@@ -32,4 +32,11 @@ public interface WorkflowCatalogService {
      * Returns the total number of persisted workflow definitions.
      */
     long countWorkflows();
+
+    /**
+     * Transitions a workflow definition to {@code ARCHIVED} so new runs cannot be launched against it.
+     */
+    default WorkflowDefinitionView archiveWorkflow(UUID workflowId) {
+        throw new UnsupportedOperationException("archiveWorkflow is not implemented");
+    }
 }

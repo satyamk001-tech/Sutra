@@ -125,6 +125,9 @@ export const sutraApiClient = {
   getWorkflow: (workflowId: string) =>
     requestJson<WorkflowResponse>(`/api/workflows/${workflowId}`),
 
+  archiveWorkflow: (workflowId: string) =>
+    requestJson<WorkflowResponse>(`/api/workflows/${workflowId}/archive`, { method: 'POST' }),
+
   getRun: (runId: string) =>
     requestJson<WorkflowRunResponse>(`/api/runs/${runId}`),
 

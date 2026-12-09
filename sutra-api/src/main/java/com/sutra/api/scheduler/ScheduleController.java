@@ -2,6 +2,8 @@ package com.sutra.api.scheduler;
 
 import com.sutra.core.scheduler.ScheduleService;
 import com.sutra.core.scheduler.ScheduleView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +22,7 @@ import java.util.UUID;
  * REST endpoints for creating, listing, pausing, and resuming workflow schedules.
  */
 @RestController
+@Tag(name = "Workflow Schedules", description = "Create, inspect, pause, and resume scheduled workflow triggers")
 public class ScheduleController {
 
     private final ScheduleService scheduleService;
@@ -29,6 +32,7 @@ public class ScheduleController {
     }
 
     @PostMapping("/api/workflows/{workflowId}/schedules")
+    @Operation(summary = "Create a recurring CRON or delayed workflow schedule")
     public ResponseEntity<ScheduleResponse> createSchedule(
             @PathVariable UUID workflowId,
             @Valid @RequestBody CreateScheduleRequest request
@@ -39,6 +43,7 @@ public class ScheduleController {
     }
 
     @GetMapping("/api/schedules")
+    @Operation(summary = "List workflow schedules ordered newest-first")
     public ResponseEntity<List<ScheduleResponse>> listSchedules(
             @RequestParam(name = "limit", defaultValue = "25") int limit
     ) {
@@ -49,16 +54,19 @@ public class ScheduleController {
     }
 
     @GetMapping("/api/schedules/{scheduleId}")
+    @Operation(summary = "Inspect schedule status and next trigger timestamp")
     public ResponseEntity<ScheduleResponse> getSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.getSchedule(scheduleId)));
     }
 
     @PostMapping("/api/schedules/{scheduleId}/pause")
+    @Operation(summary = "Pause an active workflow schedule")
     public ResponseEntity<ScheduleResponse> pauseSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.pauseSchedule(scheduleId)));
     }
 
     @PostMapping("/api/schedules/{scheduleId}/resume")
+    @Operation(summary = "Resume a paused workflow schedule")
     public ResponseEntity<ScheduleResponse> resumeSchedule(@PathVariable UUID scheduleId) {
         return ResponseEntity.ok(ScheduleResponse.from(scheduleService.resumeSchedule(scheduleId)));
     }

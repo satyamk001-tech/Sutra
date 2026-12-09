@@ -217,4 +217,27 @@ class WorkflowControllerWebMvcTest {
                 .andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.workflowId").value(missingId.toString()));
     }
+
+    @Test
+    void archivesWorkflowDefinitionById() throws Exception {
+        UUID workflowId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T11:00:00Z");
+
+        when(workflowCatalogService.archiveWorkflow(workflowId)).thenReturn(new WorkflowDefinitionView(
+                workflowId,
+                "order-workflow",
+                1,
+                "Order flow",
+                WorkflowStatus.ARCHIVED,
+                now.minusSeconds(120),
+                now,
+                List.of(),
+                List.of()
+        ));
+
+        mockMvc.perform(post("/api/workflows/{id}/archive", workflowId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(workflowId.toString()))
+                .andExpect(jsonPath("$.status").value("ARCHIVED"));
+    }
 }

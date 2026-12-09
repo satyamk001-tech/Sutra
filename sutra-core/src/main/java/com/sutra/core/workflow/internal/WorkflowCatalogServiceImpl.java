@@ -137,6 +137,20 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
         return workflowJpaRepository.count();
     }
 
+    @Override
+    @Transactional
+    public WorkflowDefinitionView archiveWorkflow(UUID workflowId) {
+        Objects.requireNonNull(workflowId, "workflowId must not be null");
+        WorkflowEntity entity = workflowJpaRepository.findWithGraphById(workflowId)
+                .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+        if (entity.getStatus() != WorkflowStatus.ARCHIVED) {
+            entity.setStatus(WorkflowStatus.ARCHIVED);
+            entity.setUpdatedAt(clock.instant());
+            entity = workflowJpaRepository.saveAndFlush(entity);
+        }
+        return toView(entity);
+    }
+
     private WorkflowDefinitionView toView(WorkflowEntity entity) {
         List<WorkflowStepView> steps = entity.getSteps().stream()
                 .map(step -> new WorkflowStepView(
