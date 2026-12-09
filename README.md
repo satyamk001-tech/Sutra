@@ -180,8 +180,13 @@ Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` on `sutra-api` to
 9. **Manual Task Retry & Cooperative Run Cancellation** — Operator retry reversal and race-safe `CANCELLING -> CANCELLED` flow
 10. **Order Workflow Demo & Adversarial Verification** — End-to-end Order Workflow (`validate-payment` → `reserve-inventory` / `fraud-check` → `arrange-shipment` → `send-confirmation`) with fault/delay injection and Testcontainers + `EXPLAIN ANALYZE` proofs
 
-### Future Milestones (v2+)
-- **Scheduling:** One-time, delayed, and recurring cron workflow triggers with timezone and missed-run policies
-- **Eventing & Reliability:** Transactional Outbox relay (implemented via `SKIP LOCKED` `execution_events` sweeping + Prometheus sink), Apache Kafka domain events, idempotent consumers, and Saga compensation
+### Milestone 2 — Scheduling, Outbox Relay, Security & Cloud Operations
+1. **Workflow Scheduling:** One-time, delayed, and recurring cron workflow triggers (`workflow_schedules`) with timezone support and `FIRE_NOW` / `SKIP` misfire policies
+2. **Transactional Outbox Relay:** `FOR UPDATE SKIP LOCKED` sweeping over `execution_events`, `/api/outbox` stats/relay endpoints, and Prometheus delivery counters
+3. **Observability & Load Testing:** Micrometer Prometheus metrics (`/actuator/prometheus`), pre-provisioned Grafana dashboard, SSE `/api/runs/{runId}/stream`, and `k6` burst load benchmark
+4. **Security & Cloud Deployment:** Optional `X-Sutra-Api-Key` control-plane auth, multi-stage Dockerfiles, `fullstack` + `monitoring` Compose profiles, Kubernetes Kustomize manifests (`deploy/k8s`), and GitHub Actions CI
+
+### Future Horizons (v3+)
+- **Eventing & Sagas:** Apache Kafka `OutboxPublisher` sink, idempotent consumers, and Saga compensation steps
 - **Scale & Extraction:** Redis hot-read caching/coordination with benchmarks, and selective service extraction (`Workflow`, `Scheduler`, `Task/Worker`)
-- **Operations:** Identity & Access (AuthN/RBAC), Grafana dashboards & OpenTelemetry tracing, k6 load testing, and Kubernetes deployment
+- **Enterprise Operations:** OIDC/RBAC multi-tenancy and OpenTelemetry distributed trace propagation across API and worker spans

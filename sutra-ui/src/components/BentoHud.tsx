@@ -5,6 +5,7 @@ import {
   CalendarClock,
   Compass,
   ExternalLink,
+  KeyRound,
   Pause,
   Play,
   Plus,
@@ -147,6 +148,25 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [runIdempotencyKey, setRunIdempotencyKey] = useState('');
   const [runModalError, setRunModalError] = useState<string | null>(null);
   const [submittingRun, setSubmittingRun] = useState(false);
+  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState(() =>
+    typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_api_key') ?? '') : ''
+  );
+
+  const handleSaveApiKey = () => {
+    if (typeof window !== 'undefined') {
+      const trimmed = apiKeyDraft.trim();
+      if (trimmed) {
+        window.localStorage.setItem('sutra_api_key', trimmed);
+      } else {
+        window.localStorage.removeItem('sutra_api_key');
+      }
+    }
+    setShowKeyModal(false);
+    if (mode === 'live') {
+      onRefreshLive();
+    }
+  };
 
   const loadRunPreset = (preset: 'standard' | 'fault' | 'slow') => {
     setRunModalError(null);
@@ -349,16 +369,27 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 </p>
               </div>
             </div>
-            <a
-              className="pill-btn"
-              href="http://localhost:8080/swagger-ui.html"
-              target="_blank"
-              rel="noreferrer"
-              title="OpenAPI / Swagger UI"
-              style={{ padding: '6px 9px', fontSize: '11px' }}
-            >
-              API <ExternalLink size={12} />
-            </a>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowKeyModal(true)}
+                title="Configure X-Sutra-Api-Key"
+                style={{ padding: '6px 8px', fontSize: '11px' }}
+              >
+                <KeyRound size={12} />
+              </button>
+              <a
+                className="pill-btn"
+                href="http://localhost:8080/swagger-ui.html"
+                target="_blank"
+                rel="noreferrer"
+                title="OpenAPI / Swagger UI"
+                style={{ padding: '6px 9px', fontSize: '11px' }}
+              >
+                API <ExternalLink size={12} />
+              </a>
+            </div>
           </div>
 
           <div className="segmented-control">
@@ -1259,6 +1290,80 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 disabled={submittingRun}
               >
                 {submittingRun ? 'Starting Run...' : 'Launch Run'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showKeyModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.28)',
+            backdropFilter: 'blur(6px)',
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'auto',
+            zIndex: 50,
+            padding: '20px',
+          }}
+        >
+          <div
+            className="bento-glass"
+            style={{
+              width: 'min(420px, 95vw)',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                  Optional Auth Header
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '2px' }}>
+                  Control Plane API Key
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowKeyModal(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="node-tag-meta">
+              Sent as <code>X-Sutra-Api-Key</code> when <code>SUTRA_SECURITY_ENABLED=true</code>.
+              Leave blank to clear.
+            </div>
+
+            <input
+              type="password"
+              className="live-select"
+              value={apiKeyDraft}
+              onChange={(e) => setApiKeyDraft(e.target.value)}
+              placeholder="Enter X-Sutra-Api-Key secret"
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowKeyModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="pill-btn primary"
+                onClick={handleSaveApiKey}
+              >
+                Save Key
               </button>
             </div>
           </div>
