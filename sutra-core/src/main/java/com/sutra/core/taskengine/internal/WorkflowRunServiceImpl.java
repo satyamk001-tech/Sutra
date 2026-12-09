@@ -124,6 +124,13 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<WorkflowRunView> listRecentRuns(int limit) {
+        int clampedLimit = Math.max(1, Math.min(limit, 100));
+        return jdbcWorkflowRunDao.findRecentRuns(clampedLimit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<TaskView> listTasksForRun(UUID runId) {
         Objects.requireNonNull(runId, "runId must not be null");
         if (jdbcWorkflowRunDao.findRunById(runId).isEmpty()) {

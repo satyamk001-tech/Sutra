@@ -41,3 +41,9 @@ logs/
 application-local.yml
 application-local.yaml
 application-local.properties
+
+# Frontend (sutra-ui)
+sutra-ui/node_modules/
+sutra-ui/dist/
+sutra-ui/.vite/
+*.tsbuildinfo

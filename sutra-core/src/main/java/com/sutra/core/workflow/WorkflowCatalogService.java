@@ -1,5 +1,6 @@
 package com.sutra.core.workflow;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -16,6 +17,11 @@ public interface WorkflowCatalogService {
      * Loads a registered workflow definition along with its steps and directed dependency edges.
      */
     WorkflowDefinitionView getWorkflow(UUID workflowId);
+
+    /**
+     * Lists recently registered workflow definitions with their steps and edges.
+     */
+    List<WorkflowDefinitionView> listWorkflows(int limit);
 
     /**
      * Checks whether a workflow definition with the given identifier exists.

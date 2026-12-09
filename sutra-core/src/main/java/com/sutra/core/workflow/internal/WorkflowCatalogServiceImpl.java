@@ -12,6 +12,7 @@ import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepDefinition;
 import com.sutra.core.workflow.WorkflowStepView;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -111,6 +112,16 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
         return workflowJpaRepository.findWithGraphById(workflowId)
                 .map(this::toView)
                 .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkflowDefinitionView> listWorkflows(int limit) {
+        int clampedLimit = Math.max(1, Math.min(limit, 100));
+        return workflowJpaRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, clampedLimit))
+                .stream()
+                .map(this::toView)
+                .toList();
     }
 
     @Override

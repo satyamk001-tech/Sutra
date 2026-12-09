@@ -1,0 +1,32 @@
+package com.sutra.api.web;
+
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.info.Info;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/**
+ * Configures OpenAPI documentation metadata and CORS access for the control-plane frontend.
+ */
+@Configuration
+public class SutraWebConfig implements WebMvcConfigurer {
+
+    @Bean
+    public OpenAPI sutraOpenApi() {
+        return new OpenAPI()
+                .info(new Info()
+                        .title("SUTRA Workflow Orchestration API")
+                        .version("0.1.0")
+                        .description("PostgreSQL-backed distributed DAG workflow registration, execution, and audit API"));
+    }
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/api/**")
+                .allowedOrigins("http://localhost:5173", "http://127.0.0.1:5173")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                .allowedHeaders("*");
+    }
+}

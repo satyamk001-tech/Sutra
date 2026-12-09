@@ -19,6 +19,11 @@ public interface WorkflowRunService {
     WorkflowRunView getRun(UUID runId);
 
     /**
+     * Lists recent workflow runs ordered newest-first.
+     */
+    List<WorkflowRunView> listRecentRuns(int limit);
+
+    /**
      * Retrieves all materialized tasks belonging to the specified workflow run.
      */
     List<TaskView> listTasksForRun(UUID runId);

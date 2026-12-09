@@ -9,9 +9,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -27,6 +29,16 @@ public class WorkflowController {
     public WorkflowController(WorkflowCatalogService workflowCatalogService) {
         this.workflowCatalogService = Objects.requireNonNull(
                 workflowCatalogService, "workflowCatalogService must not be null");
+    }
+
+    @GetMapping
+    public ResponseEntity<List<WorkflowResponse>> listWorkflows(
+            @RequestParam(name = "limit", defaultValue = "25") int limit
+    ) {
+        List<WorkflowResponse> workflows = workflowCatalogService.listWorkflows(limit).stream()
+                .map(WorkflowResponse::from)
+                .toList();
+        return ResponseEntity.ok(workflows);
     }
 
     @PostMapping

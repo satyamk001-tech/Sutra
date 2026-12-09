@@ -165,6 +165,47 @@ public class JdbcWorkflowRunDao {
         }
     }
 
+    public List<WorkflowRunView> findRecentRuns(int limit) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               workflow_id,
+                               status,
+                               trigger_type,
+                               idempotency_key,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               failure_reason,
+                               version,
+                               created_at,
+                               started_at,
+                               completed_at,
+                               cancelled_at
+                        FROM workflow_runs
+                        ORDER BY created_at DESC
+                        LIMIT :limit
+                        """)
+                .param("limit", limit)
+                .query((rs, rowNum) -> mapRunRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("workflow_id", UUID.class),
+                        RunStatus.valueOf(rs.getString("status")),
+                        rs.getString("trigger_type"),
+                        rs.getString("idempotency_key"),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getString("output_payload_text") != null
+                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                                : null,
+                        rs.getString("failure_reason"),
+                        rs.getLong("version"),
+                        toInstant(rs.getTimestamp("created_at")),
+                        toInstant(rs.getTimestamp("started_at")),
+                        toInstant(rs.getTimestamp("completed_at")),
+                        toInstant(rs.getTimestamp("cancelled_at")),
+                        findTasksByRunId(rs.getObject("id", UUID.class))
+                ))
+                .list();
+    }
+
     public Optional<WorkflowRunView> findRunById(UUID runId) {
         return jdbcClient.sql("""
                         SELECT id,
