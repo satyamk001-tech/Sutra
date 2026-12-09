@@ -3,6 +3,7 @@ package com.sutra.api.run;
 import com.sutra.core.eventsaudit.ExecutionAuditQueryService;
 import com.sutra.core.taskengine.StartWorkflowRunCommand;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
+import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunService;
 import com.sutra.core.taskengine.WorkflowRunView;
 import jakarta.validation.Valid;
@@ -80,5 +81,17 @@ public class WorkflowRunController {
                 .map(ExecutionEventResponse::from)
                 .toList();
         return ResponseEntity.ok(events);
+    }
+
+    @PostMapping("/api/tasks/{taskId}/retry")
+    public ResponseEntity<WorkflowRunResponse.TaskSummaryResponse> retryTask(@PathVariable UUID taskId) {
+        TaskView retried = workflowRunService.manualRetryTask(taskId);
+        return ResponseEntity.ok(WorkflowRunResponse.TaskSummaryResponse.from(retried));
+    }
+
+    @PostMapping("/api/runs/{runId}/cancel")
+    public ResponseEntity<WorkflowRunResponse> cancelRun(@PathVariable UUID runId) {
+        WorkflowRunView cancelled = workflowRunService.cancelRun(runId);
+        return ResponseEntity.ok(WorkflowRunResponse.from(cancelled));
     }
 }

@@ -9,6 +9,8 @@ import com.sutra.contracts.model.TaskStatus;
 import com.sutra.contracts.model.WorkflowStatus;
 import com.sutra.core.eventsaudit.ExecutionAuditQueryService;
 import com.sutra.core.eventsaudit.ExecutionEventView;
+import com.sutra.core.taskengine.InvalidRunStateException;
+import com.sutra.core.taskengine.InvalidTaskStateException;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowNotActiveException;
@@ -185,5 +187,84 @@ class WorkflowRunControllerWebMvcTest {
         mockMvc.perform(get("/api/runs/{runId}", missingRunId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("urn:sutra:problem:run-not-found"));
+    }
+
+    @Test
+    void retriesFailedTaskOrReturnsConflictProblemDetail() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID busyTaskId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T09:00:00Z");
+
+        when(workflowRunService.manualRetryTask(taskId)).thenReturn(new TaskView(
+                taskId,
+                runId,
+                UUID.randomUUID(),
+                "reserve-inventory",
+                "inventory.reserve",
+                TaskStatus.READY,
+                jsonMapper.createObjectNode(),
+                null,
+                3,
+                RetryPolicy.defaults(),
+                0,
+                3L,
+                null,
+                null,
+                null,
+                now,
+                null,
+                now,
+                null,
+                null,
+                now
+        ));
+        when(workflowRunService.manualRetryTask(busyTaskId)).thenThrow(
+                new InvalidTaskStateException(busyTaskId, TaskStatus.RUNNING, "Cannot retry RUNNING task"));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/retry", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(taskId.toString()))
+                .andExpect(jsonPath("$.status").value("READY"));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/retry", busyTaskId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:sutra:problem:invalid-task-state"))
+                .andExpect(jsonPath("$.currentStatus").value("RUNNING"));
+    }
+
+    @Test
+    void cancelsActiveRunOrReturnsConflictWhenTerminal() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID completedRunId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T09:00:00Z");
+
+        when(workflowRunService.cancelRun(runId)).thenReturn(new WorkflowRunView(
+                runId,
+                UUID.randomUUID(),
+                RunStatus.CANCELLING,
+                "API",
+                null,
+                jsonMapper.createObjectNode(),
+                null,
+                null,
+                1L,
+                now,
+                now,
+                null,
+                null,
+                List.of()
+        ));
+        when(workflowRunService.cancelRun(completedRunId)).thenThrow(
+                new InvalidRunStateException(completedRunId, RunStatus.COMPLETED, "Already completed"));
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLING"));
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", completedRunId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:sutra:problem:invalid-run-state"))
+                .andExpect(jsonPath("$.currentStatus").value("COMPLETED"));
     }
 }

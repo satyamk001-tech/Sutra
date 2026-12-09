@@ -36,3 +36,9 @@ management:
     health:
       probes:
         enabled: true
+
+sutra:
+  recovery:
+    enabled: true
+    sweep-interval: 5s
+    worker-stale-threshold: 30s

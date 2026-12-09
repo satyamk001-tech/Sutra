@@ -1,5 +1,8 @@
 package com.sutra.api.web;
 
+import com.sutra.core.taskengine.InvalidRunStateException;
+import com.sutra.core.taskengine.InvalidTaskStateException;
+import com.sutra.core.taskengine.TaskNotFoundException;
 import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
 import com.sutra.core.workflow.DuplicateWorkflowVersionException;
@@ -59,6 +62,35 @@ public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("urn:sutra:problem:run-not-found"));
         problem.setTitle("Workflow run not found");
         problem.setProperty("runId", ex.getRunId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(TaskNotFoundException.class)
+    ProblemDetail handleTaskNotFound(TaskNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:task-not-found"));
+        problem.setTitle("Task not found");
+        problem.setProperty("taskId", ex.getTaskId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(InvalidTaskStateException.class)
+    ProblemDetail handleInvalidTaskState(InvalidTaskStateException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:invalid-task-state"));
+        problem.setTitle("Invalid task state for operation");
+        problem.setProperty("taskId", ex.getTaskId().toString());
+        problem.setProperty("currentStatus", ex.getCurrentStatus().name());
+        return problem;
+    }
+
+    @ExceptionHandler(InvalidRunStateException.class)
+    ProblemDetail handleInvalidRunState(InvalidRunStateException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:invalid-run-state"));
+        problem.setTitle("Invalid workflow run state for operation");
+        problem.setProperty("runId", ex.getRunId().toString());
+        problem.setProperty("currentStatus", ex.getCurrentStatus().name());
         return problem;
     }
 
