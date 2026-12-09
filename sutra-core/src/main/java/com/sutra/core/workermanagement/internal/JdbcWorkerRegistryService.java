@@ -3,15 +3,18 @@ package com.sutra.core.workermanagement.internal;
 import com.sutra.contracts.model.WorkerStatus;
 import com.sutra.core.common.JsonbCodec;
 import com.sutra.core.workermanagement.WorkerRegistryService;
+import com.sutra.core.workermanagement.WorkerView;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -160,5 +163,46 @@ public class JdbcWorkerRegistryService implements WorkerRegistryService {
                         """)
                 .param("thresholdSeconds", thresholdSeconds)
                 .update();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkerView> listWorkers(int limit) {
+        int clampedLimit = Math.max(1, Math.min(limit, 100));
+        return jdbcClient.sql("""
+                        SELECT id,
+                               worker_name,
+                               host,
+                               supported_task_types::text AS supported_types_text,
+                               max_concurrency,
+                               status,
+                               registered_at,
+                               last_heartbeat_at,
+                               stopped_at
+                        FROM workers
+                        ORDER BY last_heartbeat_at DESC
+                        LIMIT :limit
+                        """)
+                .param("limit", clampedLimit)
+                .query((rs, rowNum) -> {
+                    JsonNode typesNode = jsonbCodec.readTree(rs.getString("supported_types_text"));
+                    List<String> taskTypes = new ArrayList<>();
+                    if (typesNode != null && typesNode.isArray()) {
+                        typesNode.forEach(item -> taskTypes.add(item.asString()));
+                    }
+                    Timestamp stoppedTs = rs.getTimestamp("stopped_at");
+                    return new WorkerView(
+                            rs.getObject("id", UUID.class),
+                            rs.getString("worker_name"),
+                            rs.getString("host"),
+                            taskTypes,
+                            rs.getInt("max_concurrency"),
+                            WorkerStatus.valueOf(rs.getString("status")),
+                            rs.getTimestamp("registered_at").toInstant(),
+                            rs.getTimestamp("last_heartbeat_at").toInstant(),
+                            stoppedTs != null ? stoppedTs.toInstant() : null
+                    );
+                })
+                .list();
     }
 }

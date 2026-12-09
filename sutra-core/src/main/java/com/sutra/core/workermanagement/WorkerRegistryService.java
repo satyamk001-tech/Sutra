@@ -33,4 +33,9 @@ public interface WorkerRegistryService {
      * Marks active or draining workers whose heartbeat is older than {@code staleThreshold} as {@code DEAD}.
      */
     int reapDeadWorkers(Duration staleThreshold);
+
+    /**
+     * Lists registered workers ordered most-recently-seen first.
+     */
+    List<WorkerView> listWorkers(int limit);
 }
