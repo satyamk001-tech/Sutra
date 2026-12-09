@@ -38,7 +38,8 @@ sutra/
 ├── sutra-contracts   # Pure Java 21 domain contracts, status enums, RetryPolicy, TaskHandler SPI
 ├── sutra-core        # Orchestration engine (workflow, taskengine, workermanagement, eventsaudit)
 ├── sutra-api         # Spring Boot REST API, Flyway schema migrations, Swagger UI, lease/worker reapers
-└── sutra-worker      # Standalone non-web worker process: polling, heartbeats, handler execution
+├── sutra-worker      # Standalone non-web worker process: polling, heartbeats, handler execution
+└── sutra-ui          # React + TypeScript + Three.js isometric DAG control plane & frosted bento HUD
 ```
 
 ### Core Execution Mechanics
@@ -83,12 +84,12 @@ sutra/
 
 ---
 
-## Planned Frontend & Visual Control Plane
+## Visual Control Plane (`sutra-ui`)
 
-Alongside the core orchestration backend, SUTRA plans a dedicated **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface:
+SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface supporting both interactive offline **Demo Simulation** (Diamond Flow, Retry Recovery, Failure Cascade + Manual Retry, Cancel Mid-Flight) and **Live API** polling against `sutra-api`:
 
-- **3D Isometric Topology Stage (Three.js):** Procedurally visualizes live workflow DAGs as stepped architectural stages connected by bundled dependency conduits—animating parallel fan-out/fan-in joins, JSONB output pulses moving downstream, active worker lease heartbeats, and crash-recovery reclaims in real time.
-- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for crisp, readable inspection of `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, and operator **Retry** / **Cancel** actions via `sutra-api`.
+- **3D Isometric Topology Stage (Three.js):** Procedurally visualizes workflow DAGs as stepped alabaster pedestals connected by bundled dependency conduits—animating parallel fan-out/fan-in joins, JSONB output pulses moving downstream, active worker lease heartbeats, and crash-recovery states in real time.
+- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, and operator **Retry** / **Cancel** actions via `sutra-api`.
 
 ### Visual Direction & UI Concept Previews
 
@@ -96,6 +97,31 @@ Alongside the core orchestration backend, SUTRA plans a dedicated **React + Type
 | :---: | :---: |
 | ![Isometric 3D Workflow Topology Concept](docs/images/ui-topology-stage.jpg) | ![Frosted Acrylic & Cobalt Telemetry HUD Concept](docs/images/ui-telemetry-bento.jpg) |
 | *Procedural 2.5D/isometric stage showing workflow nodes, bundled dependency conduits, and execution signal pulses.* | *Translucent frosted-white and cobalt bento overlay for throughput metrics, task inspection, and operator controls.* |
+
+---
+
+## Quick Start
+
+```bash
+# 1. Start PostgreSQL 18 (Docker required)
+docker compose up -d
+
+# 2. Run control-plane API + Flyway migrations + Swagger UI (http://localhost:8080/swagger-ui.html)
+./mvnw -pl sutra-api spring-boot:run
+
+# 3. Start standalone worker runtime
+./mvnw -pl sutra-worker spring-boot:run
+
+# 4. Run Three.js visual control plane (http://localhost:5173)
+cd sutra-ui && npm install && npm run dev
+```
+
+To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required) or the full PostgreSQL integration suite:
+
+```bash
+./mvnw -B test       # Unit, WebMvc, ArchUnit, Spring Modulith tests
+./mvnw -B verify     # Full build + Testcontainers PostgreSQL 18 integration tests
+```
 
 ---
 

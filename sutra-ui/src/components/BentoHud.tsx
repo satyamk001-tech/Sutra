@@ -1,0 +1,458 @@
+import React, { useState } from 'react';
+import {
+  Activity,
+  Box,
+  Compass,
+  ExternalLink,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
+import {
+  ControlPlaneMode,
+  ExecutionEventResponse,
+  RunStatus,
+  SimulationScenarioId,
+  TaskSummaryResponse,
+  WorkflowResponse,
+  WorkflowRunResponse,
+} from '../types/sutra';
+
+interface BentoHudProps {
+  mode: ControlPlaneMode;
+  onModeChange: (mode: ControlPlaneMode) => void;
+  scenario: SimulationScenarioId;
+  onScenarioChange: (scenario: SimulationScenarioId) => void;
+  isPlaying: boolean;
+  onTogglePlay: () => void;
+  workflow: WorkflowResponse;
+  liveWorkflows: WorkflowResponse[];
+  liveRuns: WorkflowRunResponse[];
+  onSelectLiveWorkflow: (workflowId: string) => void;
+  onSelectLiveRun: (runId: string) => void;
+  run: WorkflowRunResponse;
+  events: ExecutionEventResponse[];
+  selectedTask: TaskSummaryResponse | null;
+  onStartRun: () => void;
+  onRetryTask: (taskId: string) => void;
+  onCancelRun: () => void;
+  onResetCamera: () => void;
+  onRefreshLive: () => void;
+  apiError: string | null;
+}
+
+const SCENARIOS: { id: SimulationScenarioId; label: string }[] = [
+  { id: 'happy', label: 'Diamond Flow' },
+  { id: 'retry', label: 'Retry Recovery' },
+  { id: 'cascade', label: 'Failure Cascade' },
+  { id: 'cancel', label: 'Cancel Mid-Flight' },
+];
+
+function runBadgeColors(status: RunStatus): { bg: string; fg: string } {
+  switch (status) {
+    case 'COMPLETED':
+      return { bg: 'rgba(16, 185, 129, 0.2)', fg: '#ecfdf5' };
+    case 'FAILED':
+      return { bg: 'rgba(239, 68, 68, 0.25)', fg: '#fef2f2' };
+    case 'CANCELLING':
+    case 'CANCELLED':
+      return { bg: 'rgba(245, 158, 11, 0.25)', fg: '#fffbeb' };
+    default:
+      return { bg: 'rgba(255, 255, 255, 0.22)', fg: '#ffffff' };
+  }
+}
+
+export const BentoHud: React.FC<BentoHudProps> = ({
+  mode,
+  onModeChange,
+  scenario,
+  onScenarioChange,
+  isPlaying,
+  onTogglePlay,
+  workflow,
+  liveWorkflows,
+  liveRuns,
+  onSelectLiveWorkflow,
+  onSelectLiveRun,
+  run,
+  events,
+  selectedTask,
+  onStartRun,
+  onRetryTask,
+  onCancelRun,
+  onResetCamera,
+  onRefreshLive,
+  apiError,
+}) => {
+  const [payloadTab, setPayloadTab] = useState<'input' | 'output'>('input');
+
+  const totalTasks = Math.max(1, run.tasks.length);
+  const succeededCount = run.tasks.filter((t) => t.status === 'SUCCEEDED').length;
+  const runningCount = run.tasks.filter((t) => t.status === 'RUNNING').length;
+  const failedCount = run.tasks.filter(
+    (t) => t.status === 'FAILED' || t.status === 'UPSTREAM_FAILED'
+  ).length;
+  const progressPct = Math.round((succeededCount / totalTasks) * 100);
+  const ringCircumference = 2 * Math.PI * 24;
+  const ringOffset = ringCircumference * (1 - progressPct / 100);
+  const litLeds = Math.min(8, Math.max(runningCount * 2, succeededCount > 0 ? 2 : 0));
+  const badgeStyle = runBadgeColors(run.status);
+
+  const canCancel = run.status === 'RUNNING' || run.status === 'CREATED';
+
+  return (
+    <div className="hud-overlay">
+      {/* Top-Left Bento Telemetry Cluster */}
+      <div className="hud-top-left">
+        <div className="bento-glass brand-card">
+          <div className="brand-row">
+            <div className="brand-mark">
+              <div className="brand-cube">
+                <Box size={18} />
+              </div>
+              <div>
+                <h1 className="brand-title">SUTRA</h1>
+                <p className="brand-sub">
+                  {workflow.name} · v{workflow.version}
+                </p>
+              </div>
+            </div>
+            <a
+              className="pill-btn"
+              href="http://localhost:8080/swagger-ui.html"
+              target="_blank"
+              rel="noreferrer"
+              title="OpenAPI / Swagger UI"
+              style={{ padding: '6px 9px', fontSize: '11px' }}
+            >
+              API <ExternalLink size={12} />
+            </a>
+          </div>
+
+          <div className="segmented-control">
+            <button
+              type="button"
+              className={`seg-btn ${mode === 'demo' ? 'active' : ''}`}
+              onClick={() => onModeChange('demo')}
+            >
+              Demo Simulation
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${mode === 'live' ? 'active' : ''}`}
+              onClick={() => onModeChange('live')}
+            >
+              Live API
+            </button>
+          </div>
+
+          {mode === 'live' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {apiError && (
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: '#b91c1c',
+                    background: 'rgba(254, 242, 242, 0.9)',
+                    border: '1px solid rgba(252, 165, 165, 0.7)',
+                    padding: '7px 10px',
+                    borderRadius: '10px',
+                  }}
+                >
+                  {apiError}
+                </div>
+              )}
+              {liveWorkflows.length > 0 && (
+                <select
+                  className="live-select"
+                  value={workflow.id}
+                  onChange={(e) => onSelectLiveWorkflow(e.target.value)}
+                >
+                  {liveWorkflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.name} (v{wf.version})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {liveRuns.length > 0 && (
+                <select
+                  className="live-select"
+                  value={run.id}
+                  onChange={(e) => onSelectLiveRun(e.target.value)}
+                >
+                  {liveRuns.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Run {r.id.slice(0, 8)} · {r.status}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Telemetry Bento Tiles */}
+        <div className="telemetry-grid">
+          {/* Cobalt Progress Gauge Card */}
+          <div className="bento-cobalt metric-tile">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="tile-label">Run Progress</span>
+              <span
+                className="status-badge"
+                style={{ background: badgeStyle.bg, color: badgeStyle.fg }}
+              >
+                {run.status}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <svg width="60" height="60" viewBox="0 0 60 60">
+                <circle
+                  cx="30"
+                  cy="30"
+                  r="24"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="6"
+                />
+                <circle
+                  cx="30"
+                  cy="30"
+                  r="24"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  transform="rotate(-90 30 30)"
+                  style={{ transition: 'stroke-dashoffset 280ms ease' }}
+                />
+                <text
+                  x="30"
+                  y="34"
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="13"
+                  fontWeight="700"
+                >
+                  {progressPct}%
+                </text>
+              </svg>
+              <div>
+                <div className="tile-value">
+                  {succeededCount}/{totalTasks}
+                </div>
+                <div style={{ fontSize: '11px', opacity: 0.85, marginTop: '2px' }}>
+                  Tasks Succeeded
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Frosted Worker Pool Load & Audit Card */}
+          <div className="bento-glass metric-tile">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="tile-label">Worker Load</span>
+              <Activity size={14} color="#2563eb" />
+            </div>
+            <div>
+              <div className="tile-value">{runningCount}</div>
+              <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginTop: '2px' }}>
+                Active Leased · {failedCount} Blocked
+              </div>
+            </div>
+            <div className="led-bar">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className={`led-cell ${idx < litLeds ? 'lit' : ''}`} />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-Center Simulation & Camera Dock */}
+      <div className="bento-glass hud-bottom-dock">
+        {mode === 'demo' &&
+          SCENARIOS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`pill-btn ${scenario === item.id ? 'primary' : ''}`}
+              onClick={() => onScenarioChange(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+
+        {mode === 'demo' && (
+          <button type="button" className="pill-btn" onClick={onTogglePlay}>
+            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+            {isPlaying ? 'Pause' : 'Play'}
+          </button>
+        )}
+
+        <button type="button" className="pill-btn primary" onClick={onStartRun}>
+          <Plus size={14} /> New Run
+        </button>
+
+        {mode === 'live' && (
+          <button type="button" className="pill-btn" onClick={onRefreshLive}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="pill-btn danger"
+          onClick={onCancelRun}
+          disabled={!canCancel}
+        >
+          <XCircle size={14} /> Cancel Run
+        </button>
+
+        <button type="button" className="pill-btn" onClick={onResetCamera} title="Reset Camera">
+          <Compass size={14} />
+        </button>
+      </div>
+
+      {/* Right Frosted Task & Execution Event Inspector */}
+      <aside className="bento-glass hud-right">
+        <div className="inspector-header">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                Task Node Inspector
+              </div>
+              <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '3px' }}>
+                {selectedTask ? selectedTask.stepKey : 'Select a Node'}
+              </div>
+            </div>
+            {selectedTask?.status === 'FAILED' && (
+              <button
+                type="button"
+                className="pill-btn primary"
+                onClick={() => onRetryTask(selectedTask.id)}
+              >
+                <RotateCcw size={13} /> Retry Task
+              </button>
+            )}
+          </div>
+
+          {selectedTask && (
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span
+                className="status-badge"
+                style={{
+                  background: 'rgba(37, 99, 235, 0.1)',
+                  color: '#1d4ed8',
+                }}
+              >
+                {selectedTask.status}
+              </span>
+              <span className="node-tag-meta">{selectedTask.taskType}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="inspector-body">
+          {selectedTask && (
+            <>
+              {selectedTask.lastError && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    background: 'rgba(254, 242, 242, 0.92)',
+                    border: '1px solid rgba(252, 165, 165, 0.85)',
+                    color: '#991b1b',
+                    fontSize: '11.5px',
+                  }}
+                >
+                  {selectedTask.lastError}
+                </div>
+              )}
+
+              <div className="kv-grid">
+                <div className="kv-card">
+                  <div className="kv-key">Attempt</div>
+                  <div className="kv-val">
+                    {selectedTask.attemptCount} / {selectedTask.retryPolicy.maxAttempts}
+                  </div>
+                </div>
+                <div className="kv-card">
+                  <div className="kv-key">Fencing Token</div>
+                  <div className="kv-val">#{selectedTask.fencingToken}</div>
+                </div>
+                <div className="kv-card">
+                  <div className="kv-key">Remaining Deps</div>
+                  <div className="kv-val">{selectedTask.remainingDependencies}</div>
+                </div>
+                <div className="kv-card">
+                  <div className="kv-key">Worker Lease</div>
+                  <div className="kv-val">
+                    {selectedTask.claimedByWorkerId
+                      ? selectedTask.claimedByWorkerId.slice(0, 8)
+                      : 'unassigned'}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="segmented-control" style={{ marginBottom: '8px' }}>
+                  <button
+                    type="button"
+                    className={`seg-btn ${payloadTab === 'input' ? 'active' : ''}`}
+                    onClick={() => setPayloadTab('input')}
+                  >
+                    inputPayload
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${payloadTab === 'output' ? 'active' : ''}`}
+                    onClick={() => setPayloadTab('output')}
+                  >
+                    outputPayload
+                  </button>
+                </div>
+                <pre className="json-box">
+                  {JSON.stringify(
+                    payloadTab === 'input'
+                      ? selectedTask.inputPayload
+                      : (selectedTask.outputPayload ?? { status: 'pending' }),
+                    null,
+                    2
+                  )}
+                </pre>
+              </div>
+            </>
+          )}
+
+          <div>
+            <div className="tile-label" style={{ color: 'var(--ink-muted)', marginBottom: '8px' }}>
+              Execution Audit Stream ({events.length})
+            </div>
+            <div className="event-feed">
+              {[...events].reverse().slice(0, 12).map((evt) => (
+                <div key={evt.eventId} className="event-item">
+                  <div className="event-item-top">
+                    <span className="event-name">{evt.eventType}</span>
+                    <span className="event-time">
+                      {new Date(evt.occurredAt).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <div className="node-tag-meta">
+                    {evt.aggregateType} · {String(evt.payload?.stepKey ?? evt.aggregateId.slice(0, 8))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+};

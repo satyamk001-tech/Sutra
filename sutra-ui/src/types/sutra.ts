@@ -1,0 +1,119 @@
+export type WorkflowStatus = 'ACTIVE' | 'ARCHIVED';
+
+export type RunStatus =
+  | 'CREATED'
+  | 'RUNNING'
+  | 'CANCELLING'
+  | 'CANCELLED'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export type TaskStatus =
+  | 'PENDING'
+  | 'READY'
+  | 'RUNNING'
+  | 'RETRY_SCHEDULED'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'UPSTREAM_FAILED'
+  | 'CANCELLED';
+
+export type BackoffStrategy = 'FIXED' | 'EXPONENTIAL';
+
+export interface RetryPolicy {
+  maxAttempts: number;
+  backoffStrategy: BackoffStrategy;
+  backoffSeconds: number;
+  backoffMultiplier: number;
+  timeoutSeconds: number;
+}
+
+export interface WorkflowStepDto {
+  id: string;
+  stepKey: string;
+  name: string;
+  taskType: string;
+  defaultConfig: Record<string, unknown>;
+  retryPolicy: RetryPolicy;
+  createdAt: string;
+}
+
+export interface WorkflowEdgeDto {
+  id: string;
+  fromStepId: string;
+  fromStepKey: string;
+  toStepId: string;
+  toStepKey: string;
+  createdAt: string;
+}
+
+export interface WorkflowResponse {
+  id: string;
+  name: string;
+  version: number;
+  description: string | null;
+  status: WorkflowStatus;
+  createdAt: string;
+  updatedAt: string;
+  steps: WorkflowStepDto[];
+  edges: WorkflowEdgeDto[];
+}
+
+export interface TaskSummaryResponse {
+  id: string;
+  runId: string;
+  stepId: string;
+  stepKey: string;
+  taskType: string;
+  status: TaskStatus;
+  inputPayload: Record<string, unknown>;
+  outputPayload: Record<string, unknown> | null;
+  attemptCount: number;
+  retryPolicy: RetryPolicy;
+  remainingDependencies: number;
+  fencingToken: number;
+  claimedByWorkerId: string | null;
+  leaseExpiresAt: string | null;
+  lastHeartbeatAt: string | null;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface WorkflowRunResponse {
+  id: string;
+  workflowId: string;
+  status: RunStatus;
+  triggerType: string;
+  idempotencyKey: string | null;
+  inputPayload: Record<string, unknown>;
+  outputPayload: Record<string, unknown> | null;
+  failureReason: string | null;
+  version: number;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  tasks: TaskSummaryResponse[];
+}
+
+export interface ExecutionEventResponse {
+  id: number;
+  eventId: string;
+  aggregateType: 'WORKFLOW' | 'RUN' | 'TASK' | 'WORKER';
+  aggregateId: string;
+  runId: string | null;
+  taskId: string | null;
+  eventType: string;
+  payload: Record<string, unknown>;
+  occurredAt: string;
+  outboxStatus: 'RECORDED' | 'PENDING' | 'PUBLISHED';
+  publishedAt: string | null;
+}
+
+export type ControlPlaneMode = 'demo' | 'live';
+
+export type SimulationScenarioId = 'happy' | 'retry' | 'cascade' | 'cancel';
