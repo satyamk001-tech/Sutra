@@ -14,7 +14,12 @@ public interface ExecutionAuditQueryService {
     long countEventsForRun(UUID runId);
 
     /**
-     * Lists distinct event types recorded for the given workflow run in chronological order.
+     * Lists event types recorded for the given workflow run in chronological order.
      */
     List<String> listEventTypesForRun(UUID runId);
+
+    /**
+     * Returns full execution audit events for the given workflow run in chronological order.
+     */
+    List<ExecutionEventView> listEventsForRun(UUID runId);
 }

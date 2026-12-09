@@ -3,7 +3,7 @@
  */
 @ApplicationModule(
     displayName = "Task Engine",
-    allowedDependencies = {"workflow", "common"}
+    allowedDependencies = {"workflow", "eventsaudit", "common"}
 )
 package com.sutra.core.taskengine;
 

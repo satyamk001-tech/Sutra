@@ -1,0 +1,375 @@
+package com.sutra.core.taskengine.internal;
+
+import com.sutra.contracts.model.BackoffStrategy;
+import com.sutra.contracts.model.RetryPolicy;
+import com.sutra.contracts.model.RunStatus;
+import com.sutra.contracts.model.TaskStatus;
+import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.taskengine.TaskView;
+import com.sutra.core.taskengine.WorkflowRunView;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import tools.jackson.databind.JsonNode;
+
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * JDBC persistence gateway for {@code workflow_runs}, {@code tasks}, and {@code task_dependencies}.
+ */
+@Repository
+public class JdbcWorkflowRunDao {
+
+    private final JdbcClient jdbcClient;
+    private final JsonbCodec jsonbCodec;
+
+    public JdbcWorkflowRunDao(JdbcClient jdbcClient, JsonbCodec jsonbCodec) {
+        this.jdbcClient = Objects.requireNonNull(jdbcClient, "jdbcClient must not be null");
+        this.jsonbCodec = Objects.requireNonNull(jsonbCodec, "jsonbCodec must not be null");
+    }
+
+    public void insertRun(
+            UUID runId,
+            UUID workflowId,
+            RunStatus status,
+            String triggerType,
+            String idempotencyKey,
+            JsonNode inputPayload,
+            Instant now
+    ) {
+        jdbcClient.sql("""
+                        INSERT INTO workflow_runs (
+                            id,
+                            workflow_id,
+                            status,
+                            trigger_type,
+                            idempotency_key,
+                            input_payload,
+                            version,
+                            created_at,
+                            started_at
+                        ) VALUES (
+                            :id,
+                            :workflowId,
+                            :status,
+                            :triggerType,
+                            :idempotencyKey,
+                            :inputPayload,
+                            0,
+                            :createdAt,
+                            :startedAt
+                        )
+                        """)
+                .param("id", runId)
+                .param("workflowId", workflowId)
+                .param("status", status.name())
+                .param("triggerType", triggerType)
+                .param("idempotencyKey", idempotencyKey, Types.VARCHAR)
+                .param("inputPayload", jsonbCodec.toPgJsonb(inputPayload))
+                .param("createdAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("startedAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+    }
+
+    public void insertTasks(List<TaskInsertRow> tasks) {
+        for (TaskInsertRow task : tasks) {
+            jdbcClient.sql("""
+                            INSERT INTO tasks (
+                                id,
+                                run_id,
+                                step_id,
+                                step_key,
+                                task_type,
+                                status,
+                                input_payload,
+                                attempt_count,
+                                max_attempts,
+                                backoff_strategy,
+                                backoff_seconds,
+                                backoff_multiplier,
+                                timeout_seconds,
+                                remaining_dependencies,
+                                fencing_token,
+                                next_attempt_at,
+                                created_at,
+                                updated_at
+                            ) VALUES (
+                                :id,
+                                :runId,
+                                :stepId,
+                                :stepKey,
+                                :taskType,
+                                :status,
+                                :inputPayload,
+                                0,
+                                :maxAttempts,
+                                :backoffStrategy,
+                                :backoffSeconds,
+                                :backoffMultiplier,
+                                :timeoutSeconds,
+                                :remainingDependencies,
+                                0,
+                                :nextAttemptAt,
+                                :createdAt,
+                                :updatedAt
+                            )
+                            """)
+                    .param("id", task.id())
+                    .param("runId", task.runId())
+                    .param("stepId", task.stepId())
+                    .param("stepKey", task.stepKey())
+                    .param("taskType", task.taskType())
+                    .param("status", task.status().name())
+                    .param("inputPayload", jsonbCodec.toPgJsonb(task.inputPayload()))
+                    .param("maxAttempts", task.retryPolicy().maxAttempts())
+                    .param("backoffStrategy", task.retryPolicy().backoffStrategy().name())
+                    .param("backoffSeconds", task.retryPolicy().backoffSeconds())
+                    .param("backoffMultiplier", task.retryPolicy().backoffMultiplier())
+                    .param("timeoutSeconds", task.retryPolicy().timeoutSeconds())
+                    .param("remainingDependencies", task.remainingDependencies())
+                    .param(
+                            "nextAttemptAt",
+                            task.nextAttemptAt() != null ? Timestamp.from(task.nextAttemptAt()) : null,
+                            Types.TIMESTAMP_WITH_TIMEZONE
+                    )
+                    .param("createdAt", Timestamp.from(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("updatedAt", Timestamp.from(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
+                    .update();
+        }
+    }
+
+    public void insertDependencies(List<TaskDependencyInsertRow> dependencies) {
+        for (TaskDependencyInsertRow dep : dependencies) {
+            jdbcClient.sql("""
+                            INSERT INTO task_dependencies (
+                                run_id,
+                                parent_task_id,
+                                child_task_id,
+                                satisfied
+                            ) VALUES (
+                                :runId,
+                                :parentTaskId,
+                                :childTaskId,
+                                FALSE
+                            )
+                            """)
+                    .param("runId", dep.runId())
+                    .param("parentTaskId", dep.parentTaskId())
+                    .param("childTaskId", dep.childTaskId())
+                    .update();
+        }
+    }
+
+    public Optional<WorkflowRunView> findRunById(UUID runId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               workflow_id,
+                               status,
+                               trigger_type,
+                               idempotency_key,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               failure_reason,
+                               version,
+                               created_at,
+                               started_at,
+                               completed_at,
+                               cancelled_at
+                        FROM workflow_runs
+                        WHERE id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, rowNum) -> mapRunRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("workflow_id", UUID.class),
+                        RunStatus.valueOf(rs.getString("status")),
+                        rs.getString("trigger_type"),
+                        rs.getString("idempotency_key"),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getString("output_payload_text") != null
+                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                                : null,
+                        rs.getString("failure_reason"),
+                        rs.getLong("version"),
+                        toInstant(rs.getTimestamp("created_at")),
+                        toInstant(rs.getTimestamp("started_at")),
+                        toInstant(rs.getTimestamp("completed_at")),
+                        toInstant(rs.getTimestamp("cancelled_at")),
+                        findTasksByRunId(rs.getObject("id", UUID.class))
+                ))
+                .optional();
+    }
+
+    public Optional<WorkflowRunView> findRunByWorkflowAndIdempotencyKey(UUID workflowId, String idempotencyKey) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               workflow_id,
+                               status,
+                               trigger_type,
+                               idempotency_key,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               failure_reason,
+                               version,
+                               created_at,
+                               started_at,
+                               completed_at,
+                               cancelled_at
+                        FROM workflow_runs
+                        WHERE workflow_id = :workflowId
+                          AND idempotency_key = :idempotencyKey
+                        """)
+                .param("workflowId", workflowId)
+                .param("idempotencyKey", idempotencyKey)
+                .query((rs, rowNum) -> mapRunRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("workflow_id", UUID.class),
+                        RunStatus.valueOf(rs.getString("status")),
+                        rs.getString("trigger_type"),
+                        rs.getString("idempotency_key"),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getString("output_payload_text") != null
+                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                                : null,
+                        rs.getString("failure_reason"),
+                        rs.getLong("version"),
+                        toInstant(rs.getTimestamp("created_at")),
+                        toInstant(rs.getTimestamp("started_at")),
+                        toInstant(rs.getTimestamp("completed_at")),
+                        toInstant(rs.getTimestamp("cancelled_at")),
+                        findTasksByRunId(rs.getObject("id", UUID.class))
+                ))
+                .optional();
+    }
+
+    public List<TaskView> findTasksByRunId(UUID runId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               run_id,
+                               step_id,
+                               step_key,
+                               task_type,
+                               status,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               attempt_count,
+                               max_attempts,
+                               backoff_strategy,
+                               backoff_seconds,
+                               backoff_multiplier,
+                               timeout_seconds,
+                               remaining_dependencies,
+                               fencing_token,
+                               claimed_by_worker_id,
+                               lease_expires_at,
+                               last_heartbeat_at,
+                               next_attempt_at,
+                               last_error,
+                               created_at,
+                               started_at,
+                               finished_at,
+                               updated_at
+                        FROM tasks
+                        WHERE run_id = :runId
+                        ORDER BY created_at ASC, step_key ASC
+                        """)
+                .param("runId", runId)
+                .query((rs, rowNum) -> new TaskView(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("run_id", UUID.class),
+                        rs.getObject("step_id", UUID.class),
+                        rs.getString("step_key"),
+                        rs.getString("task_type"),
+                        TaskStatus.valueOf(rs.getString("status")),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getString("output_payload_text") != null
+                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                                : null,
+                        rs.getInt("attempt_count"),
+                        new RetryPolicy(
+                                rs.getInt("max_attempts"),
+                                BackoffStrategy.valueOf(rs.getString("backoff_strategy")),
+                                rs.getInt("backoff_seconds"),
+                                rs.getDouble("backoff_multiplier"),
+                                rs.getInt("timeout_seconds")
+                        ),
+                        rs.getInt("remaining_dependencies"),
+                        rs.getLong("fencing_token"),
+                        rs.getObject("claimed_by_worker_id", UUID.class),
+                        toInstant(rs.getTimestamp("lease_expires_at")),
+                        toInstant(rs.getTimestamp("last_heartbeat_at")),
+                        toInstant(rs.getTimestamp("next_attempt_at")),
+                        rs.getString("last_error"),
+                        toInstant(rs.getTimestamp("created_at")),
+                        toInstant(rs.getTimestamp("started_at")),
+                        toInstant(rs.getTimestamp("finished_at")),
+                        toInstant(rs.getTimestamp("updated_at"))
+                ))
+                .list();
+    }
+
+    private WorkflowRunView mapRunRow(
+            UUID id,
+            UUID workflowId,
+            RunStatus status,
+            String triggerType,
+            String idempotencyKey,
+            JsonNode inputPayload,
+            JsonNode outputPayload,
+            String failureReason,
+            long version,
+            Instant createdAt,
+            Instant startedAt,
+            Instant completedAt,
+            Instant cancelledAt,
+            List<TaskView> tasks
+    ) {
+        return new WorkflowRunView(
+                id,
+                workflowId,
+                status,
+                triggerType,
+                idempotencyKey,
+                inputPayload,
+                outputPayload,
+                failureReason,
+                version,
+                createdAt,
+                startedAt,
+                completedAt,
+                cancelledAt,
+                tasks
+        );
+    }
+
+    private static Instant toInstant(Timestamp timestamp) {
+        return timestamp != null ? timestamp.toInstant() : null;
+    }
+
+    public record TaskInsertRow(
+            UUID id,
+            UUID runId,
+            UUID stepId,
+            String stepKey,
+            String taskType,
+            TaskStatus status,
+            JsonNode inputPayload,
+            RetryPolicy retryPolicy,
+            int remainingDependencies,
+            Instant nextAttemptAt,
+            Instant now
+    ) {
+    }
+
+    public record TaskDependencyInsertRow(
+            UUID runId,
+            UUID parentTaskId,
+            UUID childTaskId
+    ) {
+    }
+}
