@@ -47,3 +47,7 @@ sutra:
   scheduler:
     enabled: true
     poll-interval: 2s
+  outbox:
+    enabled: true
+    poll-interval: 1s
+    batch-size: 50

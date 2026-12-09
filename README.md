@@ -91,7 +91,9 @@ sutra/
 | `POST` | `/api/schedules/{scheduleId}/pause` | Pause an active workflow schedule |
 | `POST` | `/api/schedules/{scheduleId}/resume` | Resume a paused workflow schedule |
 | `GET` | `/api/workers` | List registered workers, capacities, and heartbeat status |
-| `GET` | `/actuator/prometheus` | Expose JVM, Hikari, and SUTRA Micrometer metrics (`sutra.workflows.count`, `sutra.workers.active`) |
+| `GET` | `/api/outbox/stats` | Count unpublished `execution_events` in the transactional outbox |
+| `POST` | `/api/outbox/relay` | Manually sweep a batch of pending outbox events (`batchSize`) |
+| `GET` | `/actuator/prometheus` | Expose JVM, Hikari, and SUTRA Micrometer metrics (`sutra.workflows.count`, `sutra.workers.active`, `sutra.outbox.pending`) |
 
 ---
 
@@ -169,6 +171,6 @@ To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required) or
 
 ### Future Milestones (v2+)
 - **Scheduling:** One-time, delayed, and recurring cron workflow triggers with timezone and missed-run policies
-- **Eventing & Reliability:** Transactional Outbox relay, Apache Kafka domain events, idempotent consumers, and Saga compensation
+- **Eventing & Reliability:** Transactional Outbox relay (implemented via `SKIP LOCKED` `execution_events` sweeping + Prometheus sink), Apache Kafka domain events, idempotent consumers, and Saga compensation
 - **Scale & Extraction:** Redis hot-read caching/coordination with benchmarks, and selective service extraction (`Workflow`, `Scheduler`, `Task/Worker`)
 - **Operations:** Identity & Access (AuthN/RBAC), Grafana dashboards & OpenTelemetry tracing, k6 load testing, and Kubernetes deployment

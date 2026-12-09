@@ -2,6 +2,7 @@ package com.sutra.api.web;
 
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.WorkerStatus;
+import com.sutra.core.eventsaudit.OutboxRelayService;
 import com.sutra.core.scheduler.ScheduleService;
 import com.sutra.core.scheduler.ScheduleStatus;
 import com.sutra.core.taskengine.WorkflowRunService;
@@ -26,7 +27,8 @@ public class SutraMetricsConfiguration {
             WorkflowCatalogService workflowCatalogService,
             WorkerRegistryService workerRegistryService,
             ObjectProvider<WorkflowRunService> workflowRunServiceProvider,
-            ObjectProvider<ScheduleService> scheduleServiceProvider
+            ObjectProvider<ScheduleService> scheduleServiceProvider,
+            ObjectProvider<OutboxRelayService> outboxRelayServiceProvider
     ) {
         return registry -> {
             Gauge.builder("sutra.workflows.count", workflowCatalogService, WorkflowCatalogService::countWorkflows)
@@ -66,6 +68,17 @@ public class SutraMetricsConfiguration {
                                         .count()
                         )
                         .description("Number of active workflow cron/delay schedules")
+                        .register(registry);
+            }
+
+            OutboxRelayService outboxRelayService = outboxRelayServiceProvider.getIfAvailable();
+            if (outboxRelayService != null) {
+                Gauge.builder(
+                                "sutra.outbox.pending",
+                                outboxRelayService,
+                                OutboxRelayService::countPendingOutboxEvents
+                        )
+                        .description("Execution events awaiting transactional outbox delivery")
                         .register(registry);
             }
         };

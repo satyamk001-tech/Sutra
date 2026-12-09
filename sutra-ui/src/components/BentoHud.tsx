@@ -781,8 +781,24 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                       {new Date(evt.occurredAt).toLocaleTimeString()}
                     </span>
                   </div>
-                  <div className="node-tag-meta">
-                    {evt.aggregateType} · {String(evt.payload?.stepKey ?? evt.aggregateId.slice(0, 8))}
+                  <div className="node-tag-meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span>
+                      {evt.aggregateType} · {String(evt.payload?.stepKey ?? evt.aggregateId.slice(0, 8))}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background:
+                          evt.outboxStatus === 'PUBLISHED'
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : 'rgba(148, 163, 184, 0.18)',
+                        color: evt.outboxStatus === 'PUBLISHED' ? '#047857' : '#475569',
+                      }}
+                    >
+                      outbox:{evt.outboxStatus}
+                    </span>
                   </div>
                 </div>
               ))}
