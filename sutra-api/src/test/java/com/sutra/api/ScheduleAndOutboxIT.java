@@ -84,7 +84,7 @@ class ScheduleAndOutboxIT {
                         {
                           "name": "nightly-echo",
                           "scheduleType": "DELAYED",
-                          "delaySeconds": 0,
+                          "delaySeconds": 30,
                           "zoneId": "UTC",
                           "misfirePolicy": "FIRE_NOW",
                           "inputPayload": { "tenant": "it-test" }
