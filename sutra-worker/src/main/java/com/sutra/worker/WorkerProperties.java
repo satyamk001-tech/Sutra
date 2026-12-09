@@ -17,6 +17,8 @@ public class WorkerProperties {
     private Duration leaseDuration = Duration.ofSeconds(30);
     private Duration leaseHeartbeatInterval = Duration.ofSeconds(5);
     private Duration workerHeartbeatInterval = Duration.ofSeconds(10);
+    private Duration webhookTimeout = Duration.ofSeconds(5);
+    private boolean allowPrivateNetworkWebhooks = false;
 
     public boolean isEnabled() {
         return enabled;
@@ -72,5 +74,21 @@ public class WorkerProperties {
 
     public void setWorkerHeartbeatInterval(Duration workerHeartbeatInterval) {
         this.workerHeartbeatInterval = workerHeartbeatInterval;
+    }
+
+    public Duration getWebhookTimeout() {
+        return webhookTimeout;
+    }
+
+    public void setWebhookTimeout(Duration webhookTimeout) {
+        this.webhookTimeout = webhookTimeout;
+    }
+
+    public boolean isAllowPrivateNetworkWebhooks() {
+        return allowPrivateNetworkWebhooks;
+    }
+
+    public void setAllowPrivateNetworkWebhooks(boolean allowPrivateNetworkWebhooks) {
+        this.allowPrivateNetworkWebhooks = allowPrivateNetworkWebhooks;
     }
 }

@@ -49,6 +49,7 @@ sutra/
 - **Atomic Claiming (`SKIP LOCKED`):** Workers poll claimable tasks using `WITH candidate AS MATERIALIZED ... FOR NO KEY UPDATE OF t SKIP LOCKED`, bumping a monotonic `fencing_token` and recording a `task_attempts` entry.
 - **Fenced Heartbeats & Crash Recovery:** Active workers extend `lease_expires_at` via PostgreSQL `clock_timestamp()` under `fencing_token` checks (`StaleLeaseException` on mismatch), while `sutra-api` sweepers reclaim expired leases from crashed workers.
 - **Fan-In Joins & JSONB Dataflow:** Diamond joins unlock downstream tasks atomically under `READ COMMITTED` global lock ordering and merge completed parent outputs into child `input_payload`.
+- **Built-In Task Handlers & Auto-Bootstrap:** Ships `order-workflow` domain handlers (`payment.validate`, `inventory.reserve`, `fraud.check`, `shipping.arrange`, `notification.send`), generic pipeline utilities (`noop.echo`, `delay.wait`, SSRF-guarded `http.webhook`), and startup catalog seeding when empty.
 - **Retries, Failure Cascade & Cooperative Cancellation:** Failed tasks follow bounded `FIXED` / `EXPONENTIAL` backoff (`RETRY_SCHEDULED`), mark unreachable descendants `UPSTREAM_FAILED` on terminal failure, support manual operator retry, and respond to cooperative cancellation signals via heartbeats.
 
 ---
@@ -117,11 +118,15 @@ SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-
 ```bash
 # Build and start PostgreSQL 18, sutra-api, sutra-worker, and the nginx-served UI
 docker compose --profile fullstack up -d --build
+
+# Optional: include Prometheus scraping sutra-api /actuator/prometheus on http://localhost:9090
+docker compose --profile fullstack --profile monitoring up -d --build
 ```
 
 - Visual Control Plane (`sutra-ui`): `http://localhost:3000`
 - REST API & Swagger UI (`sutra-api`): `http://localhost:8080/swagger-ui.html`
 - Prometheus Scrape Endpoint: `http://localhost:8080/actuator/prometheus`
+- Prometheus UI (`monitoring` profile): `http://localhost:9090`
 
 ### Option B: Local Development Mode
 

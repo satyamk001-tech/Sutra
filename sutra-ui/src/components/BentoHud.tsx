@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Server,
   XCircle,
 } from 'lucide-react';
 import {
@@ -135,6 +136,70 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [schedZone, setSchedZone] = useState('UTC');
   const [schedError, setSchedError] = useState<string | null>(null);
   const [submittingSched, setSubmittingSched] = useState(false);
+  const [showWorkersModal, setShowWorkersModal] = useState(false);
+
+  const loadCustomPreset = (preset: 'order' | 'utility') => {
+    setModalError(null);
+    if (preset === 'utility') {
+      setWorkflowJsonText(
+        JSON.stringify(
+          {
+            name: 'utility-pipeline',
+            description: 'Echo payload, bounded delay, and outbound HTTP webhook fan-out',
+            steps: [
+              {
+                stepKey: 'ingest-echo',
+                name: 'Echo Payload',
+                taskType: 'noop.echo',
+                defaultConfig: { stage: 'ingest' },
+              },
+              {
+                stepKey: 'cooldown-wait',
+                name: 'Cooldown Wait',
+                taskType: 'delay.wait',
+                defaultConfig: { durationMs: 400 },
+              },
+              {
+                stepKey: 'notify-webhook',
+                name: 'Dispatch Webhook',
+                taskType: 'http.webhook',
+                defaultConfig: { method: 'POST', url: 'https://httpbin.org/post' },
+              },
+            ],
+            edges: [
+              { fromStepKey: 'ingest-echo', toStepKey: 'cooldown-wait' },
+              { fromStepKey: 'cooldown-wait', toStepKey: 'notify-webhook' },
+            ],
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+    setWorkflowJsonText(
+      JSON.stringify(
+        {
+          name: 'custom-order-flow',
+          description: 'Custom workflow registered from SUTRA control plane',
+          steps: [
+            { stepKey: 'validate', name: 'Validate Payment', taskType: 'payment.validate' },
+            { stepKey: 'reserve', name: 'Reserve Inventory', taskType: 'inventory.reserve' },
+            { stepKey: 'fraud', name: 'Fraud Check', taskType: 'fraud.check' },
+            { stepKey: 'ship', name: 'Arrange Shipment', taskType: 'shipping.arrange' },
+          ],
+          edges: [
+            { fromStepKey: 'validate', toStepKey: 'reserve' },
+            { fromStepKey: 'validate', toStepKey: 'fraud' },
+            { fromStepKey: 'reserve', toStepKey: 'ship' },
+            { fromStepKey: 'fraud', toStepKey: 'ship' },
+          ],
+        },
+        null,
+        2
+      )
+    );
+  };
 
   const handleScheduleCreate = async () => {
     setSchedError(null);
@@ -371,10 +436,17 @@ export const BentoHud: React.FC<BentoHudProps> = ({
             </div>
           </div>
 
-          {/* Frosted Worker Pool Load & Audit Card */}
-          <div className="bento-glass metric-tile">
+          {/* Frosted Worker Pool Load & Fleet Trigger Card */}
+          <div
+            className="bento-glass metric-tile"
+            onClick={() => mode === 'live' && setShowWorkersModal(true)}
+            style={{ cursor: mode === 'live' ? 'pointer' : 'default' }}
+            title={mode === 'live' ? 'Inspect registered SUTRA workers' : undefined}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="tile-label">Worker Load</span>
+              <span className="tile-label">
+                {mode === 'live' ? 'Worker Fleet ↗' : 'Worker Load'}
+              </span>
               <Activity size={14} color="#2563eb" />
             </div>
             <div>
@@ -671,6 +743,25 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               </div>
             )}
 
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: '11px', padding: '5px 10px' }}
+                onClick={() => loadCustomPreset('order')}
+              >
+                Order Diamond Preset
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ fontSize: '11px', padding: '5px 10px' }}
+                onClick={() => loadCustomPreset('utility')}
+              >
+                Echo + Delay + Webhook Preset
+              </button>
+            </div>
+
             <textarea
               value={workflowJsonText}
               onChange={(e) => setWorkflowJsonText(e.target.value)}
@@ -827,6 +918,94 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                       fires={sch.fireCount} · next=
                       {sch.nextFireAt ? new Date(sch.nextFireAt).toLocaleTimeString() : 'none'}
                       {sch.lastRunId ? ` · lastRun=${sch.lastRunId.slice(0, 8)}` : ''}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {showWorkersModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.28)',
+            backdropFilter: 'blur(6px)',
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'auto',
+            zIndex: 50,
+            padding: '20px',
+          }}
+        >
+          <div
+            className="bento-glass"
+            style={{
+              width: 'min(600px, 95vw)',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                  GET /api/workers
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Server size={16} color="#2563eb" />
+                  Registered Worker Fleet ({liveWorkers.length})
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowWorkersModal(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="event-feed">
+              {liveWorkers.length === 0 ? (
+                <div className="node-tag-meta" style={{ padding: '10px 2px' }}>
+                  No worker instances have registered yet. Start <code>sutra-worker</code> to poll tasks.
+                </div>
+              ) : (
+                liveWorkers.map((worker) => (
+                  <div key={worker.id} className="event-item">
+                    <div className="event-item-top">
+                      <span className="event-name">
+                        {worker.workerName} · {worker.host ?? 'unknown-host'}
+                      </span>
+                      <span
+                        className="status-badge"
+                        style={{
+                          background:
+                            worker.status === 'ACTIVE'
+                              ? 'rgba(16, 185, 129, 0.14)'
+                              : 'rgba(148, 163, 184, 0.2)',
+                          color: worker.status === 'ACTIVE' ? '#047857' : '#475569',
+                        }}
+                      >
+                        {worker.status}
+                      </span>
+                    </div>
+                    <div className="node-tag-meta">
+                      concurrency={worker.maxConcurrency} · lastHeartbeat=
+                      {new Date(worker.lastHeartbeatAt).toLocaleTimeString()}
+                    </div>
+                    <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '6px' }}>
+                      {worker.supportedTaskTypes.map((taskType) => (
+                        <span key={taskType} className="node-tag-meta" style={{ padding: '2px 7px', borderRadius: '999px', background: 'rgba(37, 99, 235, 0.08)', color: '#1d4ed8' }}>
+                          {taskType}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))

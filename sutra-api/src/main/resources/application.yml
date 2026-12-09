@@ -38,6 +38,8 @@ management:
         enabled: true
 
 sutra:
+  bootstrap:
+    seed-order-workflow: true
   recovery:
     enabled: true
     sweep-interval: 5s

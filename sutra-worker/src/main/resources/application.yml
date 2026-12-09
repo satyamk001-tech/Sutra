@@ -29,3 +29,5 @@ sutra:
     lease-duration: 30s
     lease-heartbeat-interval: 5s
     worker-heartbeat-interval: 10s
+    webhook-timeout: 5s
+    allow-private-network-webhooks: false
