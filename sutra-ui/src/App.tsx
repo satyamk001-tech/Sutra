@@ -14,6 +14,7 @@ import {
   ControlPlaneMode,
   CreateSchedulePayload,
   ExecutionEventResponse,
+  RunStatus,
   ScheduleResponse,
   SimulationScenarioId,
   WorkflowResponse,
@@ -35,6 +36,7 @@ export const App: React.FC = () => {
   const [liveWorkers, setLiveWorkers] = useState<WorkerResponse[]>([]);
   const [liveSchedules, setLiveSchedules] = useState<ScheduleResponse[]>([]);
   const [outboxPendingCount, setOutboxPendingCount] = useState<number>(0);
+  const [runStatusFilter, setRunStatusFilter] = useState<'ALL' | RunStatus>('ALL');
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowResponse>(DEMO_ORDER_WORKFLOW);
   const [activeLiveRun, setActiveLiveRun] = useState<WorkflowRunResponse | null>(null);
   const [liveEvents, setLiveEvents] = useState<ExecutionEventResponse[]>([]);
@@ -99,7 +101,7 @@ export const App: React.FC = () => {
     try {
       const [workflows, runs, workers, schedules, outboxStats] = await Promise.all([
         sutraApiClient.listWorkflows(),
-        sutraApiClient.listRuns(),
+        sutraApiClient.listRuns(runStatusFilter),
         sutraApiClient.listWorkers(),
         sutraApiClient.listSchedules(),
         sutraApiClient.getOutboxStats().catch(() => ({ pendingCount: 0 })),
@@ -134,7 +136,7 @@ export const App: React.FC = () => {
       const msg = err instanceof Error ? err.message : 'Unable to reach sutra-api on localhost:8080';
       setApiError(msg);
     }
-  }, []);
+  }, [runStatusFilter]);
 
   // Poll control-plane lists in Live API mode
   useEffect(() => {
@@ -327,6 +329,8 @@ export const App: React.FC = () => {
         onToggleSchedule={handleToggleSchedule}
         outboxPendingCount={outboxPendingCount}
         onRelayOutbox={handleRelayOutbox}
+        runStatusFilter={runStatusFilter}
+        onRunStatusFilterChange={setRunStatusFilter}
         run={currentRun}
         events={currentEvents}
         selectedTask={selectedTask}

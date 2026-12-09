@@ -1,5 +1,7 @@
 package com.sutra.core.taskengine;
 
+import com.sutra.contracts.model.RunStatus;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -22,6 +24,13 @@ public interface WorkflowRunService {
      * Lists recent workflow runs ordered newest-first.
      */
     List<WorkflowRunView> listRecentRuns(int limit);
+
+    /**
+     * Lists recent workflow runs ordered newest-first, optionally filtered by status and workflow definition id.
+     */
+    default List<WorkflowRunView> listRecentRuns(int limit, RunStatus status, UUID workflowId) {
+        return listRecentRuns(limit);
+    }
 
     /**
      * Retrieves all materialized tasks belonging to the specified workflow run.

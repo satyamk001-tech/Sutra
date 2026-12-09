@@ -3,6 +3,7 @@ import {
   ExecutionEventResponse,
   OutboxRelayResponse,
   OutboxStatsResponse,
+  RunStatus,
   ScheduleResponse,
   WorkflowResponse,
   WorkflowRunResponse,
@@ -40,7 +41,16 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const sutraApiClient = {
   listWorkflows: () => requestJson<WorkflowResponse[]>('/api/workflows?limit=25'),
 
-  listRuns: () => requestJson<WorkflowRunResponse[]>('/api/runs?limit=25'),
+  listRuns: (status?: RunStatus | 'ALL', workflowId?: string) => {
+    const params = new URLSearchParams({ limit: '25' });
+    if (status && status !== 'ALL') {
+      params.set('status', status);
+    }
+    if (workflowId) {
+      params.set('workflowId', workflowId);
+    }
+    return requestJson<WorkflowRunResponse[]>(`/api/runs?${params.toString()}`);
+  },
 
   listWorkers: () => requestJson<WorkerResponse[]>('/api/workers?limit=25'),
 

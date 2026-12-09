@@ -370,6 +370,19 @@ class WorkflowRunServiceImplTest {
                 .isInstanceOf(InvalidRunStateException.class);
     }
 
+    @Test
+    void clampsLimitAndForwardsStatusAndWorkflowIdFiltersToDao() {
+        UUID workflowId = UUID.randomUUID();
+        when(jdbcWorkflowRunDao.findRecentRuns(100, RunStatus.FAILED, workflowId)).thenReturn(List.of());
+        when(jdbcWorkflowRunDao.findRecentRuns(1, null, null)).thenReturn(List.of());
+
+        service.listRecentRuns(500, RunStatus.FAILED, workflowId);
+        service.listRecentRuns(0);
+
+        verify(jdbcWorkflowRunDao).findRecentRuns(100, RunStatus.FAILED, workflowId);
+        verify(jdbcWorkflowRunDao).findRecentRuns(1, null, null);
+    }
+
     private WorkflowDefinitionView singleStepWorkflow(UUID workflowId, WorkflowStatus status) {
         return new WorkflowDefinitionView(
                 workflowId,

@@ -172,7 +172,11 @@ public class JdbcWorkflowRunDao {
     }
 
     public List<WorkflowRunView> findRecentRuns(int limit) {
-        return jdbcClient.sql("""
+        return findRecentRuns(limit, null, null);
+    }
+
+    public List<WorkflowRunView> findRecentRuns(int limit, RunStatus status, UUID workflowId) {
+        StringBuilder sql = new StringBuilder("""
                         SELECT id,
                                workflow_id,
                                status,
@@ -187,10 +191,26 @@ public class JdbcWorkflowRunDao {
                                completed_at,
                                cancelled_at
                         FROM workflow_runs
-                        ORDER BY created_at DESC
-                        LIMIT :limit
-                        """)
-                .param("limit", limit)
+                        WHERE 1 = 1
+                        """);
+        if (status != null) {
+            sql.append("\nAND status = :status");
+        }
+        if (workflowId != null) {
+            sql.append("\nAND workflow_id = :workflowId");
+        }
+        sql.append("\nORDER BY created_at DESC\nLIMIT :limit");
+
+        JdbcClient.StatementSpec spec = jdbcClient.sql(sql.toString())
+                .param("limit", limit);
+        if (status != null) {
+            spec = spec.param("status", status.name());
+        }
+        if (workflowId != null) {
+            spec = spec.param("workflowId", workflowId);
+        }
+
+        return spec
                 .query((rs, rowNum) -> mapRunRow(
                         rs.getObject("id", UUID.class),
                         rs.getObject("workflow_id", UUID.class),

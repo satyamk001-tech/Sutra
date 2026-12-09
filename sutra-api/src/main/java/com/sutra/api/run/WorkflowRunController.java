@@ -7,6 +7,8 @@ import com.sutra.core.taskengine.StartWorkflowRunResult;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunService;
 import com.sutra.core.taskengine.WorkflowRunView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.http.MediaType;
@@ -36,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * REST endpoints for instantiating workflow runs and inspecting run, task, and audit state.
  */
 @RestController
+@Tag(name = "Workflow Runs", description = "Start, stream, inspect, retry, and cancel workflow runs")
 public class WorkflowRunController implements DisposableBean {
 
     private final WorkflowRunService workflowRunService;
@@ -57,10 +60,13 @@ public class WorkflowRunController implements DisposableBean {
     }
 
     @GetMapping("/api/runs")
+    @Operation(summary = "List recent workflow runs with optional status and workflowId filters")
     public ResponseEntity<List<WorkflowRunResponse>> listRuns(
-            @RequestParam(name = "limit", defaultValue = "25") int limit
+            @RequestParam(name = "limit", defaultValue = "25") int limit,
+            @RequestParam(name = "status", required = false) RunStatus status,
+            @RequestParam(name = "workflowId", required = false) UUID workflowId
     ) {
-        List<WorkflowRunResponse> runs = workflowRunService.listRecentRuns(limit).stream()
+        List<WorkflowRunResponse> runs = workflowRunService.listRecentRuns(limit, status, workflowId).stream()
                 .map(WorkflowRunResponse::from)
                 .toList();
         return ResponseEntity.ok(runs);

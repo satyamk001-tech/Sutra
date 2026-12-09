@@ -352,4 +352,39 @@ class WorkflowRunControllerWebMvcTest {
         mockMvc.perform(get("/api/runs/{runId}/stream", runId))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void listsFilteredRunsByStatusAndWorkflowId() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID workflowId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T10:30:00Z");
+
+        when(workflowRunService.listRecentRuns(10, RunStatus.FAILED, workflowId)).thenReturn(List.of(
+                new WorkflowRunView(
+                        runId,
+                        workflowId,
+                        RunStatus.FAILED,
+                        "API",
+                        null,
+                        jsonMapper.createObjectNode(),
+                        null,
+                        "Step fraud-check failed",
+                        1L,
+                        now,
+                        now,
+                        now,
+                        null,
+                        List.of()
+                )
+        ));
+
+        mockMvc.perform(get("/api/runs")
+                        .param("limit", "10")
+                        .param("status", "FAILED")
+                        .param("workflowId", workflowId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(runId.toString()))
+                .andExpect(jsonPath("$[0].status").value("FAILED"))
+                .andExpect(jsonPath("$[0].failureReason").value("Step fraud-check failed"));
+    }
 }

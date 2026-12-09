@@ -54,6 +54,8 @@ interface BentoHudProps {
   onToggleSchedule: (schedule: ScheduleResponse) => Promise<void>;
   outboxPendingCount: number;
   onRelayOutbox: () => Promise<number>;
+  runStatusFilter: 'ALL' | RunStatus;
+  onRunStatusFilterChange: (filter: 'ALL' | RunStatus) => void;
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
@@ -116,6 +118,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onToggleSchedule,
   outboxPendingCount,
   onRelayOutbox,
+  runStatusFilter,
+  onRunStatusFilterChange,
   run,
   events,
   selectedTask,
@@ -177,14 +181,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [apiKeyDraft, setApiKeyDraft] = useState(() =>
     typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_api_key') ?? '') : ''
   );
-  const [runStatusFilter, setRunStatusFilter] = useState<'ALL' | RunStatus>('ALL');
   const [relayingOutbox, setRelayingOutbox] = useState(false);
   const [outboxNotice, setOutboxNotice] = useState<string | null>(null);
-
-  const filteredLiveRuns =
-    runStatusFilter === 'ALL'
-      ? liveRuns
-      : liveRuns.filter((r) => r.status === runStatusFilter);
 
   const handleFlushOutbox = async () => {
     setRelayingOutbox(true);
@@ -499,15 +497,15 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   ))}
                 </select>
               )}
-              {liveRuns.length > 0 && (
+              {(liveRuns.length > 0 || runStatusFilter !== 'ALL') && (
                 <div style={{ display: 'grid', gridTemplateColumns: '94px 1fr', gap: '6px' }}>
                   <select
                     className="live-select"
                     aria-label="Filter live runs by status"
                     value={runStatusFilter}
-                    onChange={(e) => setRunStatusFilter(e.target.value as 'ALL' | RunStatus)}
+                    onChange={(e) => onRunStatusFilterChange(e.target.value as 'ALL' | RunStatus)}
                   >
-                    <option value="ALL">All ({liveRuns.length})</option>
+                    <option value="ALL">All</option>
                     <option value="RUNNING">RUNNING</option>
                     <option value="COMPLETED">COMPLETED</option>
                     <option value="FAILED">FAILED</option>
@@ -518,10 +516,10 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                     value={run.id}
                     onChange={(e) => onSelectLiveRun(e.target.value)}
                   >
-                    {filteredLiveRuns.length === 0 ? (
+                    {liveRuns.length === 0 ? (
                       <option value={run.id}>No {runStatusFilter} runs</option>
                     ) : (
-                      filteredLiveRuns.map((r) => (
+                      liveRuns.map((r) => (
                         <option key={r.id} value={r.id}>
                           Run {r.id.slice(0, 8)} · {r.status}
                         </option>

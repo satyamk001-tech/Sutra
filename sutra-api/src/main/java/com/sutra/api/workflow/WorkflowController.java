@@ -2,6 +2,8 @@ package com.sutra.api.workflow;
 
 import com.sutra.core.workflow.WorkflowCatalogService;
 import com.sutra.core.workflow.WorkflowDefinitionView;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +24,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/workflows")
+@Tag(name = "Workflow Definitions", description = "Register and retrieve versioned workflow DAG definitions")
 public class WorkflowController {
 
     private final WorkflowCatalogService workflowCatalogService;
@@ -32,6 +35,7 @@ public class WorkflowController {
     }
 
     @GetMapping
+    @Operation(summary = "List registered workflow DAG definitions")
     public ResponseEntity<List<WorkflowResponse>> listWorkflows(
             @RequestParam(name = "limit", defaultValue = "25") int limit
     ) {
@@ -42,6 +46,7 @@ public class WorkflowController {
     }
 
     @PostMapping
+    @Operation(summary = "Register a validated, versioned workflow DAG definition")
     public ResponseEntity<WorkflowResponse> registerWorkflow(@Valid @RequestBody CreateWorkflowRequest request) {
         WorkflowDefinitionView created = workflowCatalogService.registerWorkflow(request.toCommand());
         URI location = URI.create("/api/workflows/" + created.id());
@@ -49,6 +54,7 @@ public class WorkflowController {
     }
 
     @GetMapping("/{workflowId}")
+    @Operation(summary = "Get workflow definition, steps, edges, and retry policies")
     public ResponseEntity<WorkflowResponse> getWorkflow(@PathVariable UUID workflowId) {
         WorkflowDefinitionView workflow = workflowCatalogService.getWorkflow(workflowId);
         return ResponseEntity.ok(WorkflowResponse.from(workflow));
