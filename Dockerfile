@@ -20,15 +20,15 @@ RUN mvn -B -DskipTests package \
 
 FROM eclipse-temurin:21-jre-alpine AS api
 WORKDIR /app
-RUN addgroup -S sutra && adduser -S sutra -G sutra
-COPY --from=builder /workspace/sutra-api.jar /app/app.jar
-USER sutra
+RUN addgroup -g 1000 -S sutra && adduser -u 1000 -S sutra -G sutra
+COPY --chown=1000:1000 --from=builder /workspace/sutra-api.jar /app/app.jar
+USER 1000:1000
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
 FROM eclipse-temurin:21-jre-alpine AS worker
 WORKDIR /app
-RUN addgroup -S sutra && adduser -S sutra -G sutra
-COPY --from=builder /workspace/sutra-worker.jar /app/app.jar
-USER sutra
+RUN addgroup -g 1000 -S sutra && adduser -u 1000 -S sutra -G sutra
+COPY --chown=1000:1000 --from=builder /workspace/sutra-worker.jar /app/app.jar
+USER 1000:1000
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

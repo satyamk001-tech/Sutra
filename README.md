@@ -172,14 +172,21 @@ To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required), t
 k6 run benchmarks/k6/order-workflow-load.js
 ```
 
-### Option C: Kubernetes (Kustomize) & Optional API Key Security
+### Option C: Kubernetes (Kustomize) & Enterprise Security
 
 ```bash
-# Deploy PostgreSQL 18 StatefulSet, sutra-api, sutra-worker (2 replicas), and sutra-ui
+# 1. Provision out-of-band secrets (do not commit credentials to YAML)
+kubectl -n sutra create secret generic sutra-secrets \
+  --from-literal=POSTGRES_PASSWORD='<STRONG_DB_PASSWORD>' \
+  --from-literal=SPRING_DATASOURCE_PASSWORD='<STRONG_DB_PASSWORD>' \
+  --from-literal=SUTRA_OIDC_HMAC_SECRET='<32_PLUS_BYTE_RANDOM_SECRET>' \
+  --from-literal=SUTRA_API_KEY='<STRONG_16_PLUS_BYTE_KEY>'
+
+# 2. Deploy PostgreSQL 18 StatefulSet, sutra-api, sutra-worker (2 replicas), and non-root sutra-ui
 kubectl apply -k deploy/k8s
 ```
 
-Set `SUTRA_SECURITY_ENABLED=true`, `SUTRA_OIDC_HMAC_SECRET=<32+-byte-secret>`, and `SUTRA_RBAC_ENABLED=true` (plus optional `SUTRA_API_KEY=<secret>` / `SUTRA_OIDC_PREVIOUS_HMAC_SECRET=<old-secret>` for key rotation) on `sutra-api` to enforce Spring Security stateless `SecurityFilterChain`, `/api/v1/auth/*` (`BCrypt` registration, 5-attempt lockout login, refresh rotation/revocation), server-derived RBAC (`ADMIN`, `OPERATOR`, `VIEWER`), cross-tenant IDOR isolation, token-bucket rate limiting (`429`), SSRF-hardened webhook dispatch, and `ADMIN`-gated `/actuator/prometheus` & OpenAPI endpoints. See [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) for the STRIDE threat model and remediation status. Control-plane roles can also be extracted selectively via `--spring.profiles.active=workflow-service`, `scheduler-service`, or `relay-service`.
+`sutra-config` defaults Kubernetes deployments to `SUTRA_SECURITY_ENABLED=true` and `SUTRA_RBAC_ENABLED=true`, enforced fail-closed at boot by `SecurityStartupValidator`, with all pods running non-root (`readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`) and unprivileged `sutra-ui` serving on container port `8080` with strict CSP/security headers. Set `SUTRA_OIDC_PREVIOUS_HMAC_SECRET=<old-secret>` during zero-downtime key rotation, use [deploy/postgres/init-least-privilege-roles.sql](deploy/postgres/init-least-privilege-roles.sql) for separated DDL/DML PostgreSQL roles, and see [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) for the STRIDE threat model and verification summary. Control-plane roles can also be extracted selectively via `--spring.profiles.active=workflow-service`, `scheduler-service`, or `relay-service`.
 
 ---
 
