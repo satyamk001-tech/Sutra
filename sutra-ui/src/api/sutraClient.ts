@@ -1,5 +1,7 @@
 import {
+  CreateSchedulePayload,
   ExecutionEventResponse,
+  ScheduleResponse,
   WorkflowResponse,
   WorkflowRunResponse,
   WorkerResponse,
@@ -37,6 +39,20 @@ export const sutraApiClient = {
   listRuns: () => requestJson<WorkflowRunResponse[]>('/api/runs?limit=25'),
 
   listWorkers: () => requestJson<WorkerResponse[]>('/api/workers?limit=25'),
+
+  listSchedules: () => requestJson<ScheduleResponse[]>('/api/schedules?limit=25'),
+
+  createSchedule: (workflowId: string, payload: CreateSchedulePayload) =>
+    requestJson<ScheduleResponse>(`/api/workflows/${workflowId}/schedules`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  pauseSchedule: (scheduleId: string) =>
+    requestJson<ScheduleResponse>(`/api/schedules/${scheduleId}/pause`, { method: 'POST' }),
+
+  resumeSchedule: (scheduleId: string) =>
+    requestJson<ScheduleResponse>(`/api/schedules/${scheduleId}/resume`, { method: 'POST' }),
 
   registerWorkflow: (definition: unknown) =>
     requestJson<WorkflowResponse>('/api/workflows', {

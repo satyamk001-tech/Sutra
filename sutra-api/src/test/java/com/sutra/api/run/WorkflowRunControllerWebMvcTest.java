@@ -325,4 +325,31 @@ class WorkflowRunControllerWebMvcTest {
                 .andExpect(jsonPath("$[0].attempts[0].status").value("SUCCEEDED"))
                 .andExpect(jsonPath("$[0].attempts[0].durationMs").value(2000));
     }
+
+    @Test
+    void opensTextEventStreamForTerminalRun() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T10:00:00Z");
+
+        when(workflowRunService.getRun(runId)).thenReturn(new WorkflowRunView(
+                runId,
+                UUID.randomUUID(),
+                RunStatus.COMPLETED,
+                "API",
+                null,
+                jsonMapper.createObjectNode(),
+                jsonMapper.createObjectNode(),
+                null,
+                2L,
+                now,
+                now,
+                now,
+                null,
+                List.of()
+        ));
+        when(executionAuditQueryService.listEventsForRun(runId)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/runs/{runId}/stream", runId))
+                .andExpect(status().isOk());
+    }
 }

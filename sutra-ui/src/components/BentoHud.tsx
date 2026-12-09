@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   Box,
+  CalendarClock,
   Compass,
   ExternalLink,
   Pause,
@@ -13,8 +14,10 @@ import {
 } from 'lucide-react';
 import {
   ControlPlaneMode,
+  CreateSchedulePayload,
   ExecutionEventResponse,
   RunStatus,
+  ScheduleResponse,
   SimulationScenarioId,
   TaskSummaryResponse,
   WorkflowResponse,
@@ -33,10 +36,13 @@ interface BentoHudProps {
   liveWorkflows: WorkflowResponse[];
   liveRuns: WorkflowRunResponse[];
   liveWorkers: WorkerResponse[];
+  liveSchedules: ScheduleResponse[];
   onSelectLiveWorkflow: (workflowId: string) => void;
   onSelectLiveRun: (runId: string) => void;
   onSeedOrderWorkflow: () => void;
   onRegisterCustomWorkflow: (definition: unknown) => Promise<void>;
+  onCreateSchedule: (workflowId: string, payload: CreateSchedulePayload) => Promise<void>;
+  onToggleSchedule: (schedule: ScheduleResponse) => Promise<void>;
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
@@ -80,10 +86,13 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   liveWorkflows,
   liveRuns,
   liveWorkers,
+  liveSchedules,
   onSelectLiveWorkflow,
   onSelectLiveRun,
   onSeedOrderWorkflow,
   onRegisterCustomWorkflow,
+  onCreateSchedule,
+  onToggleSchedule,
   run,
   events,
   selectedTask,
@@ -120,6 +129,31 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   );
   const [modalError, setModalError] = useState<string | null>(null);
   const [submittingWorkflow, setSubmittingWorkflow] = useState(false);
+  const [showSchedulesModal, setShowSchedulesModal] = useState(false);
+  const [schedName, setSchedName] = useState('order-every-5m');
+  const [schedCron, setSchedCron] = useState('*/5 * * * *');
+  const [schedZone, setSchedZone] = useState('UTC');
+  const [schedError, setSchedError] = useState<string | null>(null);
+  const [submittingSched, setSubmittingSched] = useState(false);
+
+  const handleScheduleCreate = async () => {
+    setSchedError(null);
+    setSubmittingSched(true);
+    try {
+      await onCreateSchedule(workflow.id, {
+        name: schedName,
+        scheduleType: 'CRON',
+        cronExpression: schedCron,
+        zoneId: schedZone,
+        misfirePolicy: 'SKIP',
+        inputPayload: { orderId: `sched-${Date.now().toString().slice(-4)}`, amountCents: 14900 },
+      });
+    } catch (err) {
+      setSchedError(err instanceof Error ? err.message : 'Failed to create schedule');
+    } finally {
+      setSubmittingSched(false);
+    }
+  };
 
   const handleCustomWorkflowSubmit = async () => {
     setModalError(null);
@@ -243,14 +277,14 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   ))}
                 </select>
               )}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
                 <button
                   type="button"
                   className="pill-btn"
                   onClick={onSeedOrderWorkflow}
-                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 8px' }}
+                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 6px' }}
                 >
-                  <Plus size={12} /> Seed Order DAG
+                  <Plus size={12} /> Order DAG
                 </button>
                 <button
                   type="button"
@@ -259,9 +293,20 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                     setModalError(null);
                     setShowRegisterModal(true);
                   }}
-                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 8px' }}
+                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 6px' }}
                 >
                   Custom DAG
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => {
+                    setSchedError(null);
+                    setShowSchedulesModal(true);
+                  }}
+                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 6px' }}
+                >
+                  <CalendarClock size={12} /> Cron ({liveSchedules.length})
                 </button>
               </div>
             </div>
@@ -660,6 +705,132 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               >
                 {submittingWorkflow ? 'Validating DAG...' : 'Validate & Register'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showSchedulesModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.28)',
+            backdropFilter: 'blur(6px)',
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'auto',
+            zIndex: 50,
+            padding: '20px',
+          }}
+        >
+          <div
+            className="bento-glass"
+            style={{
+              width: 'min(580px, 95vw)',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                  Cron & Delayed Triggers · {workflow.name}
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '2px' }}>
+                  Workflow Schedules ({liveSchedules.length})
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowSchedulesModal(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {schedError && (
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  color: '#991b1b',
+                  background: 'rgba(254, 242, 242, 0.94)',
+                  border: '1px solid rgba(252, 165, 165, 0.8)',
+                  padding: '8px 10px',
+                  borderRadius: '10px',
+                }}
+              >
+                {schedError}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr auto', gap: '6px' }}>
+              <input
+                className="live-select"
+                value={schedName}
+                onChange={(e) => setSchedName(e.target.value)}
+                placeholder="Schedule name"
+              />
+              <input
+                className="live-select"
+                value={schedCron}
+                onChange={(e) => setSchedCron(e.target.value)}
+                placeholder="*/5 * * * *"
+              />
+              <input
+                className="live-select"
+                value={schedZone}
+                onChange={(e) => setSchedZone(e.target.value)}
+                placeholder="UTC"
+              />
+              <button
+                type="button"
+                className="pill-btn primary"
+                onClick={() => void handleScheduleCreate()}
+                disabled={submittingSched}
+              >
+                <Plus size={13} /> Add
+              </button>
+            </div>
+
+            <div className="event-feed">
+              {liveSchedules.length === 0 ? (
+                <div className="node-tag-meta" style={{ padding: '10px 2px' }}>
+                  No schedules registered yet.
+                </div>
+              ) : (
+                liveSchedules.map((sch) => (
+                  <div key={sch.id} className="event-item">
+                    <div className="event-item-top">
+                      <span className="event-name">
+                        {sch.name} · {sch.cronExpression ?? sch.scheduleType} ({sch.zoneId})
+                      </span>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <span className="event-time">{sch.status}</span>
+                        {sch.status !== 'COMPLETED' && (
+                          <button
+                            type="button"
+                            className="pill-btn"
+                            style={{ padding: '4px 9px', fontSize: '11px' }}
+                            onClick={() => void onToggleSchedule(sch)}
+                          >
+                            {sch.status === 'ACTIVE' ? 'Pause' : 'Resume'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="node-tag-meta">
+                      fires={sch.fireCount} · next=
+                      {sch.nextFireAt ? new Date(sch.nextFireAt).toLocaleTimeString() : 'none'}
+                      {sch.lastRunId ? ` · lastRun=${sch.lastRunId.slice(0, 8)}` : ''}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

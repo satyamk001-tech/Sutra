@@ -146,3 +146,35 @@ export interface WorkerResponse {
   lastHeartbeatAt: string;
   stoppedAt: string | null;
 }
+
+export type ScheduleType = 'ONCE' | 'DELAYED' | 'CRON';
+export type MisfirePolicy = 'FIRE_NOW' | 'SKIP';
+export type ScheduleStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+
+export interface ScheduleResponse {
+  id: string;
+  workflowId: string;
+  name: string;
+  scheduleType: ScheduleType;
+  cronExpression: string | null;
+  zoneId: string;
+  misfirePolicy: MisfirePolicy;
+  inputPayload: Record<string, unknown>;
+  status: ScheduleStatus;
+  nextFireAt: string | null;
+  lastFiredAt: string | null;
+  lastRunId: string | null;
+  fireCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSchedulePayload {
+  name: string;
+  scheduleType: ScheduleType;
+  cronExpression?: string;
+  zoneId?: string;
+  misfirePolicy?: MisfirePolicy;
+  delaySeconds?: number;
+  inputPayload?: Record<string, unknown>;
+}

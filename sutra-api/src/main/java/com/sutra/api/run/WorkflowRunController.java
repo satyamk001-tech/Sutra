@@ -1,5 +1,6 @@
 package com.sutra.api.run;
 
+import com.sutra.contracts.model.RunStatus;
 import com.sutra.core.eventsaudit.ExecutionAuditQueryService;
 import com.sutra.core.taskengine.StartWorkflowRunCommand;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
@@ -7,6 +8,8 @@ import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunService;
 import com.sutra.core.taskengine.WorkflowRunView;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,20 +18,33 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * REST endpoints for instantiating workflow runs and inspecting run, task, and audit state.
  */
 @RestController
-public class WorkflowRunController {
+public class WorkflowRunController implements DisposableBean {
 
     private final WorkflowRunService workflowRunService;
     private final ExecutionAuditQueryService executionAuditQueryService;
+    private final ScheduledExecutorService streamScheduler = Executors.newScheduledThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "sutra-run-sse");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public WorkflowRunController(
             WorkflowRunService workflowRunService,
@@ -104,5 +120,91 @@ public class WorkflowRunController {
     public ResponseEntity<WorkflowRunResponse> cancelRun(@PathVariable UUID runId) {
         WorkflowRunView cancelled = workflowRunService.cancelRun(runId);
         return ResponseEntity.ok(WorkflowRunResponse.from(cancelled));
+    }
+
+    @GetMapping(path = "/api/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamRun(@PathVariable UUID runId) {
+        WorkflowRunView initialRun = workflowRunService.getRun(runId);
+        List<ExecutionEventResponse> initialEvents = executionAuditQueryService.listEventsForRun(runId).stream()
+                .map(ExecutionEventResponse::from)
+                .toList();
+
+        SseEmitter emitter = new SseEmitter(TimeUnit.MINUTES.toMillis(5));
+        try {
+            emitter.send(SseEmitter.event()
+                    .name("run-snapshot")
+                    .data(new RunStreamSnapshot(WorkflowRunResponse.from(initialRun), initialEvents)));
+        } catch (IOException ex) {
+            emitter.completeWithError(ex);
+            return emitter;
+        }
+
+        if (isTerminalRun(initialRun.status())) {
+            emitter.complete();
+            return emitter;
+        }
+
+        AtomicLong lastVersion = new AtomicLong(initialRun.version());
+        AtomicLong lastEventCount = new AtomicLong(initialEvents.size());
+        AtomicReference<ScheduledFuture<?>> futureRef = new AtomicReference<>();
+
+        Runnable cleanup = () -> {
+            ScheduledFuture<?> scheduled = futureRef.getAndSet(null);
+            if (scheduled != null) {
+                scheduled.cancel(false);
+            }
+        };
+        emitter.onCompletion(cleanup);
+        emitter.onTimeout(() -> {
+            cleanup.run();
+            emitter.complete();
+        });
+        emitter.onError(ignored -> cleanup.run());
+
+        ScheduledFuture<?> future = streamScheduler.scheduleAtFixedRate(() -> {
+            try {
+                WorkflowRunView run = workflowRunService.getRun(runId);
+                List<ExecutionEventResponse> events = executionAuditQueryService.listEventsForRun(runId).stream()
+                        .map(ExecutionEventResponse::from)
+                        .toList();
+
+                boolean changed = run.version() != lastVersion.get()
+                        || events.size() != lastEventCount.get()
+                        || isTerminalRun(run.status());
+
+                if (changed) {
+                    lastVersion.set(run.version());
+                    lastEventCount.set(events.size());
+                    emitter.send(SseEmitter.event()
+                            .name("run-snapshot")
+                            .data(new RunStreamSnapshot(WorkflowRunResponse.from(run), events)));
+                }
+                if (isTerminalRun(run.status())) {
+                    cleanup.run();
+                    emitter.complete();
+                }
+            } catch (Exception ex) {
+                cleanup.run();
+                emitter.completeWithError(ex);
+            }
+        }, 500, 500, TimeUnit.MILLISECONDS);
+        futureRef.set(future);
+
+        return emitter;
+    }
+
+    private static boolean isTerminalRun(RunStatus status) {
+        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED;
+    }
+
+    @Override
+    public void destroy() {
+        streamScheduler.shutdownNow();
+    }
+
+    public record RunStreamSnapshot(
+            WorkflowRunResponse run,
+            List<ExecutionEventResponse> events
+    ) {
     }
 }

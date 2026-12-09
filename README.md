@@ -69,18 +69,28 @@ sutra/
 
 ---
 
-## Planned Milestone 1 API Surface
+## Control Plane API & Observability Surface
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
+| `GET` | `/api/workflows` | List registered workflow DAG definitions |
 | `POST` | `/api/workflows` | Register a validated, versioned workflow DAG definition |
-| `GET` | `/api/workflows/{id}` | Retrieve a workflow definition, steps, edges, and retry policies |
-| `POST` | `/api/workflows/{id}/runs` | Start a workflow run (supports `Idempotency-Key`) |
+| `GET` | `/api/workflows/{workflowId}` | Retrieve a workflow definition, steps, edges, and retry policies |
+| `GET` | `/api/runs` | List recent workflow runs |
+| `POST` | `/api/workflows/{workflowId}/runs` | Start a workflow run (supports `Idempotency-Key`) |
 | `GET` | `/api/runs/{runId}` | Inspect workflow run status and overall progress |
 | `GET` | `/api/runs/{runId}/tasks` | Inspect task states, lease metadata, and attempt history |
 | `GET` | `/api/runs/{runId}/events` | Inspect chronological execution audit events |
+| `GET` | `/api/runs/{runId}/stream` | Stream real-time Server-Sent Events (`run-snapshot`) for an active run |
 | `POST` | `/api/tasks/{taskId}/retry` | Manually retry a terminal `FAILED` task and unblock eligible descendants |
 | `POST` | `/api/runs/{runId}/cancel` | Cooperatively cancel an active workflow run |
+| `POST` | `/api/workflows/{workflowId}/schedules` | Register a recurring `CRON` or delayed workflow schedule |
+| `GET` | `/api/schedules` | List registered workflow schedules and misfire policies |
+| `GET` | `/api/schedules/{scheduleId}` | Inspect a schedule definition and next trigger state |
+| `POST` | `/api/schedules/{scheduleId}/pause` | Pause an active workflow schedule |
+| `POST` | `/api/schedules/{scheduleId}/resume` | Resume a paused workflow schedule |
+| `GET` | `/api/workers` | List registered workers, capacities, and heartbeat status |
+| `GET` | `/actuator/prometheus` | Expose JVM, Hikari, and SUTRA Micrometer metrics (`sutra.workflows.count`, `sutra.workers.active`) |
 
 ---
 
@@ -102,8 +112,21 @@ SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-
 
 ## Quick Start
 
+### Option A: Full-Stack Docker Compose (PostgreSQL + API + Worker + UI)
+
 ```bash
-# 1. Start PostgreSQL 18 (Docker required)
+# Build and start PostgreSQL 18, sutra-api, sutra-worker, and the nginx-served UI
+docker compose --profile fullstack up -d --build
+```
+
+- Visual Control Plane (`sutra-ui`): `http://localhost:3000`
+- REST API & Swagger UI (`sutra-api`): `http://localhost:8080/swagger-ui.html`
+- Prometheus Scrape Endpoint: `http://localhost:8080/actuator/prometheus`
+
+### Option B: Local Development Mode
+
+```bash
+# 1. Start PostgreSQL 18 only (Docker required)
 docker compose up -d
 
 # 2. Run control-plane API + Flyway migrations + Swagger UI (http://localhost:8080/swagger-ui.html)
@@ -143,4 +166,4 @@ To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required) or
 - **Scheduling:** One-time, delayed, and recurring cron workflow triggers with timezone and missed-run policies
 - **Eventing & Reliability:** Transactional Outbox relay, Apache Kafka domain events, idempotent consumers, and Saga compensation
 - **Scale & Extraction:** Redis hot-read caching/coordination with benchmarks, and selective service extraction (`Workflow`, `Scheduler`, `Task/Worker`)
-- **Operations:** Identity & Access (AuthN/RBAC), Prometheus/Grafana/OpenTelemetry observability, k6 load testing, and Kubernetes deployment
+- **Operations:** Identity & Access (AuthN/RBAC), Grafana dashboards & OpenTelemetry tracing, k6 load testing, and Kubernetes deployment

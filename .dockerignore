@@ -1,0 +1,7 @@
+.git
+.planning
+**/.DS_Store
+**/target
+sutra-ui/node_modules
+sutra-ui/dist
+*.log

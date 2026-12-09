@@ -12,7 +12,9 @@ import {
 } from './simulation/orderWorkflowEngine';
 import {
   ControlPlaneMode,
+  CreateSchedulePayload,
   ExecutionEventResponse,
+  ScheduleResponse,
   SimulationScenarioId,
   WorkflowResponse,
   WorkflowRunResponse,
@@ -31,6 +33,7 @@ export const App: React.FC = () => {
   const [liveWorkflows, setLiveWorkflows] = useState<WorkflowResponse[]>([]);
   const [liveRuns, setLiveRuns] = useState<WorkflowRunResponse[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<WorkerResponse[]>([]);
+  const [liveSchedules, setLiveSchedules] = useState<ScheduleResponse[]>([]);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowResponse>(DEMO_ORDER_WORKFLOW);
   const [activeLiveRun, setActiveLiveRun] = useState<WorkflowRunResponse | null>(null);
   const [liveEvents, setLiveEvents] = useState<ExecutionEventResponse[]>([]);
@@ -52,14 +55,16 @@ export const App: React.FC = () => {
 
   const loadLiveState = useCallback(async (preferredRunId?: string) => {
     try {
-      const [workflows, runs, workers] = await Promise.all([
+      const [workflows, runs, workers, schedules] = await Promise.all([
         sutraApiClient.listWorkflows(),
         sutraApiClient.listRuns(),
         sutraApiClient.listWorkers(),
+        sutraApiClient.listSchedules(),
       ]);
       setLiveWorkflows(workflows);
       setLiveRuns(runs);
       setLiveWorkers(workers);
+      setLiveSchedules(schedules);
       setApiError(null);
 
       const targetRun =
@@ -87,7 +92,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Poll Live API every 1s when Live mode is active
+  // Poll control-plane lists in Live API mode
   useEffect(() => {
     if (mode !== 'live') {
       return;
@@ -95,9 +100,37 @@ export const App: React.FC = () => {
     void loadLiveState(activeLiveRun?.id);
     const timer = window.setInterval(() => {
       void loadLiveState(activeLiveRun?.id);
-    }, 1200);
+    }, 2500);
     return () => window.clearInterval(timer);
   }, [mode, loadLiveState, activeLiveRun?.id]);
+
+  // Subscribe to SSE run-snapshot stream for instant 3D state transitions in Live API mode
+  useEffect(() => {
+    if (mode !== 'live' || !activeLiveRun?.id) {
+      return;
+    }
+    const runId = activeLiveRun.id;
+    const source = new EventSource(`/api/runs/${runId}/stream`);
+    const handleSnapshot = (event: MessageEvent<string>) => {
+      try {
+        const snapshot = JSON.parse(event.data) as {
+          run: WorkflowRunResponse;
+          events: ExecutionEventResponse[];
+        };
+        if (snapshot.run?.id === runId) {
+          setActiveLiveRun(snapshot.run);
+          setLiveEvents(snapshot.events ?? []);
+        }
+      } catch {
+        // Ignore malformed SSE frame
+      }
+    };
+    source.addEventListener('run-snapshot', handleSnapshot as EventListener);
+    return () => {
+      source.removeEventListener('run-snapshot', handleSnapshot as EventListener);
+      source.close();
+    };
+  }, [mode, activeLiveRun?.id]);
 
   const currentWorkflow = mode === 'demo' ? DEMO_ORDER_WORKFLOW : activeWorkflow;
   const currentRun =
@@ -179,6 +212,20 @@ export const App: React.FC = () => {
     await loadLiveState();
   };
 
+  const handleCreateSchedule = async (workflowId: string, payload: CreateSchedulePayload) => {
+    await sutraApiClient.createSchedule(workflowId, payload);
+    await loadLiveState(activeLiveRun?.id);
+  };
+
+  const handleToggleSchedule = async (schedule: ScheduleResponse) => {
+    if (schedule.status === 'ACTIVE') {
+      await sutraApiClient.pauseSchedule(schedule.id);
+    } else if (schedule.status === 'PAUSED') {
+      await sutraApiClient.resumeSchedule(schedule.id);
+    }
+    await loadLiveState(activeLiveRun?.id);
+  };
+
   return (
     <div className="app-shell">
       <SutraTopologyStage
@@ -200,6 +247,7 @@ export const App: React.FC = () => {
         liveWorkflows={liveWorkflows}
         liveRuns={liveRuns}
         liveWorkers={liveWorkers}
+        liveSchedules={liveSchedules}
         onSelectLiveWorkflow={(workflowId) => {
           const found = liveWorkflows.find((w) => w.id === workflowId);
           if (found) setActiveWorkflow(found);
@@ -209,6 +257,8 @@ export const App: React.FC = () => {
         }}
         onSeedOrderWorkflow={handleSeedOrderWorkflow}
         onRegisterCustomWorkflow={handleRegisterCustomWorkflow}
+        onCreateSchedule={handleCreateSchedule}
+        onToggleSchedule={handleToggleSchedule}
         run={currentRun}
         events={currentEvents}
         selectedTask={selectedTask}
