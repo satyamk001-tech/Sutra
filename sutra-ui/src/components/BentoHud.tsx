@@ -52,6 +52,8 @@ interface BentoHudProps {
   onRegisterCustomWorkflow: (definition: unknown) => Promise<void>;
   onCreateSchedule: (workflowId: string, payload: CreateSchedulePayload) => Promise<void>;
   onToggleSchedule: (schedule: ScheduleResponse) => Promise<void>;
+  outboxPendingCount: number;
+  onRelayOutbox: () => Promise<number>;
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
@@ -112,6 +114,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onRegisterCustomWorkflow,
   onCreateSchedule,
   onToggleSchedule,
+  outboxPendingCount,
+  onRelayOutbox,
   run,
   events,
   selectedTask,
@@ -173,6 +177,27 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [apiKeyDraft, setApiKeyDraft] = useState(() =>
     typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_api_key') ?? '') : ''
   );
+  const [runStatusFilter, setRunStatusFilter] = useState<'ALL' | RunStatus>('ALL');
+  const [relayingOutbox, setRelayingOutbox] = useState(false);
+  const [outboxNotice, setOutboxNotice] = useState<string | null>(null);
+
+  const filteredLiveRuns =
+    runStatusFilter === 'ALL'
+      ? liveRuns
+      : liveRuns.filter((r) => r.status === runStatusFilter);
+
+  const handleFlushOutbox = async () => {
+    setRelayingOutbox(true);
+    setOutboxNotice(null);
+    try {
+      const relayed = await onRelayOutbox();
+      setOutboxNotice(`Relayed ${relayed} event${relayed === 1 ? '' : 's'}`);
+    } catch (err) {
+      setOutboxNotice(err instanceof Error ? err.message : 'Outbox relay failed');
+    } finally {
+      setRelayingOutbox(false);
+    }
+  };
 
   const handleSaveApiKey = () => {
     if (typeof window !== 'undefined') {
@@ -475,18 +500,64 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 </select>
               )}
               {liveRuns.length > 0 && (
-                <select
-                  className="live-select"
-                  value={run.id}
-                  onChange={(e) => onSelectLiveRun(e.target.value)}
-                >
-                  {liveRuns.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      Run {r.id.slice(0, 8)} · {r.status}
-                    </option>
-                  ))}
-                </select>
+                <div style={{ display: 'grid', gridTemplateColumns: '94px 1fr', gap: '6px' }}>
+                  <select
+                    className="live-select"
+                    aria-label="Filter live runs by status"
+                    value={runStatusFilter}
+                    onChange={(e) => setRunStatusFilter(e.target.value as 'ALL' | RunStatus)}
+                  >
+                    <option value="ALL">All ({liveRuns.length})</option>
+                    <option value="RUNNING">RUNNING</option>
+                    <option value="COMPLETED">COMPLETED</option>
+                    <option value="FAILED">FAILED</option>
+                    <option value="CANCELLED">CANCELLED</option>
+                  </select>
+                  <select
+                    className="live-select"
+                    value={run.id}
+                    onChange={(e) => onSelectLiveRun(e.target.value)}
+                  >
+                    {filteredLiveRuns.length === 0 ? (
+                      <option value={run.id}>No {runStatusFilter} runs</option>
+                    ) : (
+                      filteredLiveRuns.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Run {r.id.slice(0, 8)} · {r.status}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
               )}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '11px',
+                  color: 'var(--ink-muted)',
+                  padding: '2px 2px 0',
+                }}
+              >
+                <span>
+                  Outbox Pending:{' '}
+                  <strong style={{ color: 'var(--ink-primary)', fontFamily: 'var(--mono)' }}>
+                    {outboxPendingCount}
+                  </strong>
+                  {outboxNotice ? ` · ${outboxNotice}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  disabled={relayingOutbox}
+                  onClick={() => void handleFlushOutbox()}
+                  style={{ fontSize: '10.5px', padding: '4px 8px' }}
+                >
+                  {relayingOutbox ? 'Relaying...' : 'Flush Outbox'}
+                </button>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
                 <button
                   type="button"

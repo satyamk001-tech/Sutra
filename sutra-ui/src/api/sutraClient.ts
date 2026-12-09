@@ -1,6 +1,8 @@
 import {
   CreateSchedulePayload,
   ExecutionEventResponse,
+  OutboxRelayResponse,
+  OutboxStatsResponse,
   ScheduleResponse,
   WorkflowResponse,
   WorkflowRunResponse,
@@ -131,4 +133,11 @@ export const sutraApiClient = {
 
   cancelRun: (runId: string) =>
     requestJson<WorkflowRunResponse>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
+
+  getOutboxStats: () => requestJson<OutboxStatsResponse>('/api/outbox/stats'),
+
+  relayOutbox: (batchSize = 50) =>
+    requestJson<OutboxRelayResponse>(`/api/outbox/relay?batchSize=${batchSize}`, {
+      method: 'POST',
+    }),
 };

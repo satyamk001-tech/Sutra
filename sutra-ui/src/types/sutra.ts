@@ -178,3 +178,12 @@ export interface CreateSchedulePayload {
   delaySeconds?: number;
   inputPayload?: Record<string, unknown>;
 }
+
+export interface OutboxStatsResponse {
+  pendingCount: number;
+}
+
+export interface OutboxRelayResponse {
+  relayedCount: number;
+  remainingPendingCount: number;
+}

@@ -34,6 +34,7 @@ export const App: React.FC = () => {
   const [liveRuns, setLiveRuns] = useState<WorkflowRunResponse[]>([]);
   const [liveWorkers, setLiveWorkers] = useState<WorkerResponse[]>([]);
   const [liveSchedules, setLiveSchedules] = useState<ScheduleResponse[]>([]);
+  const [outboxPendingCount, setOutboxPendingCount] = useState<number>(0);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowResponse>(DEMO_ORDER_WORKFLOW);
   const [activeLiveRun, setActiveLiveRun] = useState<WorkflowRunResponse | null>(null);
   const [liveEvents, setLiveEvents] = useState<ExecutionEventResponse[]>([]);
@@ -96,16 +97,18 @@ export const App: React.FC = () => {
 
   const loadLiveState = useCallback(async (preferredRunId?: string) => {
     try {
-      const [workflows, runs, workers, schedules] = await Promise.all([
+      const [workflows, runs, workers, schedules, outboxStats] = await Promise.all([
         sutraApiClient.listWorkflows(),
         sutraApiClient.listRuns(),
         sutraApiClient.listWorkers(),
         sutraApiClient.listSchedules(),
+        sutraApiClient.getOutboxStats().catch(() => ({ pendingCount: 0 })),
       ]);
       setLiveWorkflows(workflows);
       setLiveRuns(runs);
       setLiveWorkers(workers);
       setLiveSchedules(schedules);
+      setOutboxPendingCount(outboxStats.pendingCount);
       setApiError(null);
 
       const targetRun =
@@ -275,6 +278,13 @@ export const App: React.FC = () => {
     await loadLiveState(activeLiveRun?.id);
   };
 
+  const handleRelayOutbox = async (): Promise<number> => {
+    const result = await sutraApiClient.relayOutbox(50);
+    setOutboxPendingCount(result.remainingPendingCount);
+    await loadLiveState(activeLiveRun?.id);
+    return result.relayedCount;
+  };
+
   return (
     <div className={`app-shell ${sceneTheme === 'unreal' ? 'theme-unreal' : ''}`}>
       <SutraTopologyStage
@@ -315,6 +325,8 @@ export const App: React.FC = () => {
         onRegisterCustomWorkflow={handleRegisterCustomWorkflow}
         onCreateSchedule={handleCreateSchedule}
         onToggleSchedule={handleToggleSchedule}
+        outboxPendingCount={outboxPendingCount}
+        onRelayOutbox={handleRelayOutbox}
         run={currentRun}
         events={currentEvents}
         selectedTask={selectedTask}

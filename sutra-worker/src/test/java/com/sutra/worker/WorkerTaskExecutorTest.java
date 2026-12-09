@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -212,6 +213,47 @@ class WorkerTaskExecutorTest {
                 any(),
                 eq(true)
         );
+    }
+
+    @Test
+    void bindsAndRestoresStructuredMdcContextAcrossTaskExecution() {
+        UUID workerId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        MDC.put("trace", "outer-span");
+
+        try {
+            TaskHandler mdcCheckingHandler = new TaskHandler() {
+                @Override
+                public String taskType() {
+                    return "mdc.check";
+                }
+
+                @Override
+                public TaskResult execute(TaskContext context) {
+                    assertThat(MDC.get("sutra.workerId")).isEqualTo(workerId.toString());
+                    assertThat(MDC.get("sutra.runId")).isEqualTo(runId.toString());
+                    assertThat(MDC.get("sutra.taskId")).isEqualTo(taskId.toString());
+                    assertThat(MDC.get("sutra.stepKey")).isEqualTo("step-1");
+                    assertThat(MDC.get("sutra.fencingToken")).isEqualTo("7");
+                    assertThat(MDC.get("trace")).isEqualTo("outer-span");
+                    return TaskResult.success("{\"ok\":true}");
+                }
+            };
+
+            executor = new WorkerTaskExecutor(
+                    new TaskHandlerRegistry(List.of(mdcCheckingHandler)),
+                    taskDispatchService,
+                    properties
+            );
+            executor.executeClaimedTask(workerId, claimed(taskId, runId, "mdc.check", 7L));
+
+            assertThat(MDC.get("trace")).isEqualTo("outer-span");
+            assertThat(MDC.get("sutra.workerId")).isNull();
+            assertThat(MDC.get("sutra.taskId")).isNull();
+        } finally {
+            MDC.clear();
+        }
     }
 
     private static ClaimedTask claimed(UUID taskId, UUID runId, String taskType, long fencingToken) {

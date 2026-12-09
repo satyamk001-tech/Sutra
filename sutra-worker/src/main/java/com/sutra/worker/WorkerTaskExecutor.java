@@ -10,11 +10,13 @@ import com.sutra.contracts.spi.TaskResult;
 import com.sutra.core.taskengine.TaskDispatchService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -58,6 +60,18 @@ public class WorkerTaskExecutor implements DisposableBean {
         Objects.requireNonNull(workerId, "workerId must not be null");
         Objects.requireNonNull(task, "task must not be null");
 
+        Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+        Map<String, String> taskMdc = buildTaskMdc(previousMdc, workerId, task);
+        MDC.setContextMap(taskMdc);
+        try {
+            runClaimedTask(workerId, task, taskMdc);
+        } finally {
+            restoreMdc(previousMdc);
+        }
+    }
+
+    private void runClaimedTask(UUID workerId, ClaimedTask task, Map<String, String> taskMdc) {
+
         Optional<TaskHandler> handlerOpt = handlerRegistry.findHandler(task.taskType());
         if (handlerOpt.isEmpty()) {
             reportFailureSafely(
@@ -90,20 +104,20 @@ public class WorkerTaskExecutor implements DisposableBean {
         long timeoutMs = Math.max(1000L, task.timeoutSeconds() * 1000L);
 
         ScheduledFuture<?> heartbeatFuture = heartbeatScheduler.scheduleAtFixedRate(
-                () -> sendHeartbeat(workerId, task, leaseLostOrCancelled, executionThread),
+                () -> runWithMdc(taskMdc, () -> sendHeartbeat(workerId, task, leaseLostOrCancelled, executionThread)),
                 intervalMs,
                 intervalMs,
                 TimeUnit.MILLISECONDS
         );
 
         ScheduledFuture<?> timeoutFuture = heartbeatScheduler.schedule(
-                () -> {
+                () -> runWithMdc(taskMdc, () -> {
                     if (!leaseLostOrCancelled.get() && timedOut.compareAndSet(false, true)) {
                         log.warn("Task {} (token={}) exceeded step timeout of {}s; interrupting execution",
                                 task.taskId(), task.fencingToken(), task.timeoutSeconds());
                         executionThread.interrupt();
                     }
-                },
+                }),
                 timeoutMs,
                 TimeUnit.MILLISECONDS
         );
@@ -168,6 +182,36 @@ public class WorkerTaskExecutor implements DisposableBean {
             heartbeatFuture.cancel(false);
             timeoutFuture.cancel(false);
             Thread.interrupted();
+        }
+    }
+
+    private static Map<String, String> buildTaskMdc(Map<String, String> previousMdc, UUID workerId, ClaimedTask task) {
+        Map<String, String> context = previousMdc != null
+                ? new java.util.HashMap<>(previousMdc)
+                : new java.util.HashMap<>();
+        context.put("sutra.workerId", workerId.toString());
+        context.put("sutra.runId", task.runId().toString());
+        context.put("sutra.taskId", task.taskId().toString());
+        context.put("sutra.stepKey", task.stepKey());
+        context.put("sutra.fencingToken", String.valueOf(task.fencingToken()));
+        return Map.copyOf(context);
+    }
+
+    private static void runWithMdc(Map<String, String> taskMdc, Runnable runnable) {
+        Map<String, String> previous = MDC.getCopyOfContextMap();
+        MDC.setContextMap(taskMdc);
+        try {
+            runnable.run();
+        } finally {
+            restoreMdc(previous);
+        }
+    }
+
+    private static void restoreMdc(Map<String, String> previousMdc) {
+        if (previousMdc == null || previousMdc.isEmpty()) {
+            MDC.clear();
+        } else {
+            MDC.setContextMap(previousMdc);
         }
     }
 
