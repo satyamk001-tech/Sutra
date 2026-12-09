@@ -18,7 +18,8 @@ class ModularityTests {
                         "workflow",
                         "taskengine",
                         "workermanagement",
-                        "eventsaudit"
+                        "eventsaudit",
+                        "scheduler"
                 );
     }
 }
