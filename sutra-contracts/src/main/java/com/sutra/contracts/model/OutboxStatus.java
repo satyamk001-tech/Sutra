@@ -6,5 +6,6 @@ package com.sutra.contracts.model;
 public enum OutboxStatus {
     RECORDED,
     PENDING,
-    PUBLISHED
+    PUBLISHED,
+    DEAD_LETTERED
 }

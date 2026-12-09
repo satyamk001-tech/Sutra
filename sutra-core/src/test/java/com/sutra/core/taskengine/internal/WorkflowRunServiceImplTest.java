@@ -462,6 +462,28 @@ class WorkflowRunServiceImplTest {
         assertThat(result.run().tasks()).hasSize(2);
     }
 
+    @Test
+    void rejectsCrossTenantAccessAndMutationsForDifferentTenant() {
+        UUID runId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        WorkflowRunView tenantARun = new WorkflowRunView(
+                runId, UUID.randomUUID(), RunStatus.FAILED, "API", null,
+                jsonMapper.createObjectNode(), null, "boom", 1L,
+                FIXED_NOW, FIXED_NOW, null, null, List.of(), "tenant-a", null
+        );
+        when(jdbcWorkflowRunDao.findRunById(runId)).thenReturn(Optional.of(tenantARun));
+        when(jdbcTaskDispatchDao.findRunIdByTaskId(taskId)).thenReturn(Optional.of(runId));
+
+        assertThat(service.getRunForTenant(runId, "tenant-a").id()).isEqualTo(runId);
+        assertThatThrownBy(() -> service.getRunForTenant(runId, "tenant-b"))
+                .isInstanceOf(WorkflowRunNotFoundException.class);
+        assertThatThrownBy(() -> service.cancelRunForTenant(runId, "tenant-b"))
+                .isInstanceOf(WorkflowRunNotFoundException.class);
+        assertThatThrownBy(() -> service.manualRetryTaskForTenant(taskId, "tenant-b"))
+                .isInstanceOf(com.sutra.core.taskengine.TaskNotFoundException.class);
+        verify(jdbcTaskDispatchDao, never()).resetFailedTaskForManualRetry(taskId);
+    }
+
     private WorkflowDefinitionView singleStepWorkflow(UUID workflowId, WorkflowStatus status) {
         return new WorkflowDefinitionView(
                 workflowId,

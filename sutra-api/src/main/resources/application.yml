@@ -66,6 +66,7 @@ sutra:
     enabled: true
     poll-interval: 1s
     batch-size: 50
+    max-retries: ${SUTRA_OUTBOX_MAX_RETRIES:5}
     webhook:
       enabled: false
       url: ${SUTRA_OUTBOX_WEBHOOK_URL:}
@@ -78,6 +79,7 @@ sutra:
   security:
     enabled: false
     api-key: ${SUTRA_API_KEY:}
+    api-key-role: ${SUTRA_API_KEY_ROLE:ADMIN}
     rbac-enabled: ${SUTRA_RBAC_ENABLED:false}
     oidc:
       hmac-secret: ${SUTRA_OIDC_HMAC_SECRET:}

@@ -148,7 +148,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID missingRunId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T07:00:00Z");
 
-        when(workflowRunService.getRun(runId)).thenReturn(new WorkflowRunView(
+        when(workflowRunService.getRunForTenant(runId, "default")).thenReturn(new WorkflowRunView(
                 runId,
                 UUID.randomUUID(),
                 RunStatus.RUNNING,
@@ -179,7 +179,8 @@ class WorkflowRunControllerWebMvcTest {
                         null
                 )
         ));
-        when(workflowRunService.getRun(missingRunId)).thenThrow(new WorkflowRunNotFoundException(missingRunId));
+        when(workflowRunService.getRunForTenant(missingRunId, "default"))
+                .thenThrow(new WorkflowRunNotFoundException(missingRunId));
 
         mockMvc.perform(get("/api/runs/{runId}/events", runId))
                 .andExpect(status().isOk())
@@ -198,7 +199,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID busyTaskId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T09:00:00Z");
 
-        when(workflowRunService.manualRetryTask(taskId)).thenReturn(new TaskView(
+        when(workflowRunService.manualRetryTaskForTenant(taskId, "default")).thenReturn(new TaskView(
                 taskId,
                 runId,
                 UUID.randomUUID(),
@@ -221,7 +222,7 @@ class WorkflowRunControllerWebMvcTest {
                 null,
                 now
         ));
-        when(workflowRunService.manualRetryTask(busyTaskId)).thenThrow(
+        when(workflowRunService.manualRetryTaskForTenant(busyTaskId, "default")).thenThrow(
                 new InvalidTaskStateException(busyTaskId, TaskStatus.RUNNING, "Cannot retry RUNNING task"));
 
         mockMvc.perform(post("/api/tasks/{taskId}/retry", taskId))
@@ -241,7 +242,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID completedRunId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T09:00:00Z");
 
-        when(workflowRunService.cancelRun(runId)).thenReturn(new WorkflowRunView(
+        when(workflowRunService.cancelRunForTenant(runId, "default")).thenReturn(new WorkflowRunView(
                 runId,
                 UUID.randomUUID(),
                 RunStatus.CANCELLING,
@@ -257,7 +258,7 @@ class WorkflowRunControllerWebMvcTest {
                 null,
                 List.of()
         ));
-        when(workflowRunService.cancelRun(completedRunId)).thenThrow(
+        when(workflowRunService.cancelRunForTenant(completedRunId, "default")).thenThrow(
                 new InvalidRunStateException(completedRunId, RunStatus.COMPLETED, "Already completed"));
 
         mockMvc.perform(post("/api/runs/{runId}/cancel", runId))
@@ -278,7 +279,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID workerId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T10:00:00Z");
 
-        when(workflowRunService.listTasksForRun(runId)).thenReturn(List.of(
+        when(workflowRunService.listTasksForRunForTenant(runId, "default")).thenReturn(List.of(
                 new TaskView(
                         taskId,
                         runId,
@@ -331,7 +332,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID runId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T10:00:00Z");
 
-        when(workflowRunService.getRun(runId)).thenReturn(new WorkflowRunView(
+        when(workflowRunService.getRunForTenant(runId, "default")).thenReturn(new WorkflowRunView(
                 runId,
                 UUID.randomUUID(),
                 RunStatus.COMPLETED,
@@ -394,7 +395,7 @@ class WorkflowRunControllerWebMvcTest {
         UUID compRunId = UUID.randomUUID();
         Instant now = Instant.parse("2026-12-09T11:15:00Z");
 
-        when(workflowRunService.compensateRun(origRunId)).thenReturn(new StartWorkflowRunResult(
+        when(workflowRunService.compensateRunForTenant(origRunId, "default")).thenReturn(new StartWorkflowRunResult(
                 new WorkflowRunView(
                         compRunId,
                         UUID.randomUUID(),
@@ -419,5 +420,23 @@ class WorkflowRunControllerWebMvcTest {
                 .andExpect(header().string("Location", "/api/runs/" + compRunId))
                 .andExpect(jsonPath("$.triggerType").value("COMPENSATION"))
                 .andExpect(jsonPath("$.idempotencyKey").value("compensate:" + origRunId));
+    }
+
+    @Test
+    void blocksCrossTenantIdorReadAndCancelWithNotFound() throws Exception {
+        UUID runId = UUID.randomUUID();
+        when(workflowRunService.getRunForTenant(runId, "tenant-b"))
+                .thenThrow(new WorkflowRunNotFoundException(runId));
+        when(workflowRunService.cancelRunForTenant(runId, "tenant-b"))
+                .thenThrow(new WorkflowRunNotFoundException(runId));
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("X-Sutra-Tenant-Id", "tenant-b"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value("urn:sutra:problem:run-not-found"));
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
+                        .header("X-Sutra-Tenant-Id", "tenant-b"))
+                .andExpect(status().isNotFound());
     }
 }

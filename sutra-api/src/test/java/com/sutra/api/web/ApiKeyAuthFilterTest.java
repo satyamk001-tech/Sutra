@@ -59,40 +59,55 @@ class ApiKeyAuthFilterTest {
     }
 
     @Test
-    void enforcesRbacAndHs256OidcJwtClaimsWhenEnabled() throws Exception {
+    void enforcesRbacAndHs256OidcJwtClaimsAndIgnoresClientRoleSpoofing() throws Exception {
         String hmacSecret = "super-secret-oidc-hmac-key-256-bits-long";
         ApiKeyAuthFilter filter = new ApiKeyAuthFilter(
                 true,
                 "sutra-api-key",
                 true,
+                "VIEWER",
                 hmacSecret,
                 "https://auth.sutra.local",
                 tools.jackson.databind.json.JsonMapper.builder().build()
         );
 
-        // VIEWER via header cannot mutate
+        // Even if caller injects X-Sutra-Role: ADMIN header, server-configured VIEWER API key cannot mutate
         MockHttpServletRequest viewerWrite = new MockHttpServletRequest("POST", "/api/workflows/123/runs");
         viewerWrite.addHeader(ApiKeyAuthFilter.API_KEY_HEADER, "sutra-api-key");
-        viewerWrite.addHeader(ApiKeyAuthFilter.ROLE_HEADER, "VIEWER");
+        viewerWrite.addHeader("X-Sutra-Role", "ADMIN");
         MockHttpServletResponse viewerWriteRes = new MockHttpServletResponse();
         filter.doFilter(viewerWrite, viewerWriteRes, new MockFilterChain());
         assertThat(viewerWriteRes.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
 
-        // OPERATOR via valid HS256 OIDC JWT can start run and binds tenant_id claim
+        // OPERATOR via valid HS256 OIDC JWT can start run and locks tenant_id claim
         String jwt = signHs256Jwt(
                 hmacSecret,
                 "{\"iss\":\"https://auth.sutra.local\",\"sub\":\"ops-1\",\"role\":\"OPERATOR\",\"tenant_id\":\"tenant-eu\",\"exp\":4102444800}"
         );
         MockHttpServletRequest opRun = new MockHttpServletRequest("POST", "/api/workflows/123/runs");
         opRun.addHeader("Authorization", "Bearer " + jwt);
+        MockHttpServletResponse opRunRes = new MockHttpServletResponse();
         MockFilterChain opChain = new MockFilterChain();
         try {
-            filter.doFilter(opRun, new MockHttpServletResponse(), opChain);
+            filter.doFilter(opRun, opRunRes, opChain);
             assertThat(opChain.getRequest()).isSameAs(opRun);
             assertThat(TenantAndTraceContext.currentTenantId()).isEqualTo("tenant-eu");
+            assertThat(TenantAndTraceContext.isTenantLocked()).isTrue();
+            assertThat(opRunRes.getHeader(TenantAndTraceFilter.TENANT_HEADER)).isEqualTo("tenant-eu");
         } finally {
             TenantAndTraceContext.clear();
         }
+
+        // JWT missing mandatory exp claim is rejected
+        String noExpJwt = signHs256Jwt(
+                hmacSecret,
+                "{\"iss\":\"https://auth.sutra.local\",\"sub\":\"ops-1\",\"role\":\"ADMIN\"}"
+        );
+        MockHttpServletRequest noExpReq = new MockHttpServletRequest("POST", "/api/workflows");
+        noExpReq.addHeader("Authorization", "Bearer " + noExpJwt);
+        MockHttpServletResponse noExpRes = new MockHttpServletResponse();
+        filter.doFilter(noExpReq, noExpRes, new MockFilterChain());
+        assertThat(noExpRes.getStatus()).isEqualTo(HttpServletResponse.SC_UNAUTHORIZED);
 
         // OPERATOR cannot archive workflows
         MockHttpServletRequest opArchive = new MockHttpServletRequest("POST", "/api/workflows/123/archive");

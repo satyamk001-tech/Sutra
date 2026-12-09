@@ -86,7 +86,19 @@ class OutboxRelayServiceImplTest {
         assertThat(published).isEqualTo(1);
         verify(outboxDao).markPublished(101L, FIXED_NOW);
         verify(outboxDao, never()).markPublished(102L, FIXED_NOW);
-        verify(outboxDao).markPending(102L);
+        verify(outboxDao).recordDeliveryFailure(102L, 5, "downstream unavailable");
+    }
+
+    @Test
+    void tracksDeadLetterCountListsAndReplaysDeadLetterEvents() {
+        UUID dlqEventId = UUID.randomUUID();
+        when(outboxDao.countDeadLettered()).thenReturn(2L);
+        when(outboxDao.findDeadLetterEvents(100)).thenReturn(List.of(sampleEvent(201L, "RUN_FAILED")));
+        when(outboxDao.requeueDeadLetterEvent(dlqEventId)).thenReturn(true);
+
+        assertThat(service.countDeadLetterOutboxEvents()).isEqualTo(2L);
+        assertThat(service.listDeadLetterEvents(500)).hasSize(1);
+        assertThat(service.replayDeadLetterEvent(dlqEventId)).isTrue();
     }
 
     @Test

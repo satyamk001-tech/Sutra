@@ -175,6 +175,38 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
                 () -> transactionTemplate.execute(status -> cancelRunInTransaction(runId)));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<TaskView> listTasksForRunForTenant(UUID runId, String callerTenantId) {
+        WorkflowRunView run = getRunForTenant(runId, callerTenantId);
+        return run.tasks();
+    }
+
+    @Override
+    public TaskView manualRetryTaskForTenant(UUID taskId, String callerTenantId) {
+        Objects.requireNonNull(taskId, "taskId must not be null");
+        UUID runId = jdbcTaskDispatchDao.findRunIdByTaskId(taskId)
+                .orElseThrow(() -> new TaskNotFoundException(taskId));
+        WorkflowRunView run = getRun(runId);
+        if (callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+            throw new TaskNotFoundException(taskId);
+        }
+        return TaskFailureTransitionSupport.executeWithDeadlockRetry(
+                () -> transactionTemplate.execute(status -> manualRetryInTransaction(runId, taskId)));
+    }
+
+    @Override
+    public WorkflowRunView cancelRunForTenant(UUID runId, String callerTenantId) {
+        getRunForTenant(runId, callerTenantId);
+        return cancelRun(runId);
+    }
+
+    @Override
+    public StartWorkflowRunResult compensateRunForTenant(UUID runId, String callerTenantId) {
+        getRunForTenant(runId, callerTenantId);
+        return compensateRun(runId);
+    }
+
     private TaskView manualRetryInTransaction(UUID runId, UUID taskId) {
         RunStatus runStatus = jdbcTaskDispatchDao.lockRunForUpdate(runId);
         if (runStatus == RunStatus.CANCELLING || runStatus == RunStatus.CANCELLED || runStatus == RunStatus.COMPLETED) {

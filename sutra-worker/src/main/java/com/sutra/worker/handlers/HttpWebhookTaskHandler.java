@@ -1,5 +1,6 @@
 package com.sutra.worker.handlers;
 
+import com.sutra.contracts.security.OutboundUrlValidator;
 import com.sutra.contracts.spi.TaskContext;
 import com.sutra.contracts.spi.TaskExecutionException;
 import com.sutra.contracts.spi.TaskHandler;
@@ -12,12 +13,12 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
-import java.net.InetAddress;
+import java.io.InputStream;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Objects;
@@ -29,6 +30,7 @@ import java.util.Objects;
 public class HttpWebhookTaskHandler implements TaskHandler {
 
     private static final int MAX_BODY_CHARS = 2048;
+    private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private static final long MIN_TIMEOUT_MS = 100L;
     private static final long MAX_TIMEOUT_MS = 30_000L;
 
@@ -94,9 +96,9 @@ public class HttpWebhookTaskHandler implements TaskHandler {
             requestBuilder.method(method, HttpRequest.BodyPublishers.noBody());
         }
 
-        HttpResponse<String> response;
+        HttpResponse<InputStream> response;
         try {
-            response = httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            response = httpClient.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new TaskExecutionException("http.webhook request interrupted", ex, true);
@@ -105,7 +107,12 @@ public class HttpWebhookTaskHandler implements TaskHandler {
         }
 
         int statusCode = response.statusCode();
-        String truncatedBody = truncate(response.body());
+        String truncatedBody;
+        try (InputStream bodyStream = response.body()) {
+            truncatedBody = readBoundedBody(bodyStream);
+        } catch (IOException ex) {
+            throw new TaskExecutionException("http.webhook failed reading response body from " + uri, ex, true);
+        }
         if (statusCode >= 200 && statusCode < 400) {
             ObjectNode out = support.createObject();
             out.put("statusCode", statusCode);
@@ -123,45 +130,11 @@ public class HttpWebhookTaskHandler implements TaskHandler {
     }
 
     private URI parseAndValidateUri(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            throw new TaskExecutionException("http.webhook requires a non-blank 'url' field", false);
-        }
-        URI uri;
         try {
-            uri = URI.create(rawUrl.trim());
+            return OutboundUrlValidator.validateHttpTarget(rawUrl, properties.isAllowPrivateNetworkWebhooks());
         } catch (IllegalArgumentException ex) {
-            throw new TaskExecutionException("Invalid http.webhook URL: " + rawUrl, ex, false);
+            throw new TaskExecutionException(ex.getMessage(), ex, false);
         }
-
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            throw new TaskExecutionException("http.webhook only supports http and https URLs", false);
-        }
-
-        String host = uri.getHost();
-        if (host == null || host.isBlank()) {
-            throw new TaskExecutionException("http.webhook URL is missing a valid host", false);
-        }
-
-        if (!properties.isAllowPrivateNetworkWebhooks()) {
-            try {
-                for (InetAddress address : InetAddress.getAllByName(host)) {
-                    if (address.isAnyLocalAddress()
-                            || address.isLoopbackAddress()
-                            || address.isLinkLocalAddress()
-                            || address.isSiteLocalAddress()
-                            || address.isMulticastAddress()) {
-                        throw new TaskExecutionException(
-                                "http.webhook blocked private/loopback target host: " + host,
-                                false
-                        );
-                    }
-                }
-            } catch (UnknownHostException ex) {
-                throw new TaskExecutionException("http.webhook could not resolve host: " + host, ex, false);
-            }
-        }
-        return uri;
     }
 
     private long resolveTimeoutMs(JsonNode input) {
@@ -184,7 +157,22 @@ public class HttpWebhookTaskHandler implements TaskHandler {
 
     private static boolean isRestrictedHeader(String headerName) {
         String lower = headerName.toLowerCase(Locale.ROOT);
-        return "host".equals(lower) || "content-length".equals(lower) || "connection".equals(lower);
+        return "host".equals(lower)
+                || "content-length".equals(lower)
+                || "connection".equals(lower)
+                || "transfer-encoding".equals(lower)
+                || "authorization".equals(lower)
+                || "proxy-authorization".equals(lower)
+                || "cookie".equals(lower)
+                || lower.startsWith("x-sutra-");
+    }
+
+    private static String readBoundedBody(InputStream stream) throws IOException {
+        if (stream == null) {
+            return "";
+        }
+        byte[] bytes = stream.readNBytes(MAX_RESPONSE_BYTES);
+        return truncate(new String(bytes, StandardCharsets.UTF_8));
     }
 
     private static String truncate(String body) {

@@ -1,5 +1,6 @@
 package com.sutra.api.outbox;
 
+import com.sutra.contracts.security.OutboundUrlValidator;
 import com.sutra.core.eventsaudit.ExecutionEventView;
 import com.sutra.core.eventsaudit.OutboxPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,14 +11,11 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -28,6 +26,7 @@ import java.util.Objects;
 public class WebhookOutboxPublisher implements OutboxPublisher {
 
     private final URI targetUri;
+    private final boolean allowPrivateNetwork;
     private final Duration timeout;
     private final JsonMapper jsonMapper;
     private final HttpClient httpClient;
@@ -58,6 +57,7 @@ public class WebhookOutboxPublisher implements OutboxPublisher {
             JsonMapper jsonMapper,
             HttpClient httpClient
     ) {
+        this.allowPrivateNetwork = allowPrivateNetwork;
         this.targetUri = validateUri(rawUrl, allowPrivateNetwork);
         this.timeout = timeout != null && !timeout.isNegative() && !timeout.isZero()
                 ? timeout
@@ -68,6 +68,7 @@ public class WebhookOutboxPublisher implements OutboxPublisher {
 
     @Override
     public void publish(ExecutionEventView event) {
+        validateUri(targetUri.toString(), allowPrivateNetwork);
         ObjectNode body = jsonMapper.createObjectNode();
         body.put("eventId", event.eventId().toString());
         body.put("aggregateType", event.aggregateType().name());
@@ -104,35 +105,10 @@ public class WebhookOutboxPublisher implements OutboxPublisher {
     }
 
     private static URI validateUri(String rawUrl, boolean allowPrivateNetwork) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            throw new IllegalStateException(
-                    "sutra.outbox.webhook.url must not be blank when sutra.outbox.webhook.enabled=true");
+        try {
+            return OutboundUrlValidator.validateHttpTarget(rawUrl, allowPrivateNetwork);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException("sutra.outbox.webhook.url rejected: " + ex.getMessage(), ex);
         }
-        URI uri = URI.create(rawUrl.trim());
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            throw new IllegalStateException("sutra.outbox.webhook.url must use http or https");
-        }
-        String host = uri.getHost();
-        if (host == null || host.isBlank()) {
-            throw new IllegalStateException("sutra.outbox.webhook.url must include a valid host");
-        }
-        if (!allowPrivateNetwork) {
-            try {
-                for (InetAddress address : InetAddress.getAllByName(host)) {
-                    if (address.isAnyLocalAddress()
-                            || address.isLoopbackAddress()
-                            || address.isLinkLocalAddress()
-                            || address.isSiteLocalAddress()
-                            || address.isMulticastAddress()) {
-                        throw new IllegalStateException(
-                                "sutra.outbox.webhook.url blocked private/loopback host: " + host);
-                    }
-                }
-            } catch (UnknownHostException ex) {
-                throw new IllegalStateException("Unable to resolve webhook host: " + host, ex);
-            }
-        }
-        return uri;
     }
 }

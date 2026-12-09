@@ -64,4 +64,50 @@ public interface WorkflowRunService {
     default StartWorkflowRunResult compensateRun(UUID runId) {
         throw new UnsupportedOperationException("compensateRun is not implemented");
     }
+
+    /**
+     * Tenant-scoped lookup enforcing {@code callerTenantId} ownership to prevent cross-tenant IDOR.
+     */
+    default WorkflowRunView getRunForTenant(UUID runId, String callerTenantId) {
+        WorkflowRunView run = getRun(runId);
+        if (run != null && callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+            throw new WorkflowRunNotFoundException(runId);
+        }
+        return run;
+    }
+
+    default List<TaskView> listTasksForRunForTenant(UUID runId, String callerTenantId) {
+        WorkflowRunView run = getRun(runId);
+        if (run != null && callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+            throw new WorkflowRunNotFoundException(runId);
+        }
+        return listTasksForRun(runId);
+    }
+
+    default TaskView manualRetryTaskForTenant(UUID taskId, String callerTenantId) {
+        TaskView retried = manualRetryTask(taskId);
+        if (retried != null) {
+            WorkflowRunView run = getRun(retried.runId());
+            if (run != null && callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+                throw new TaskNotFoundException(taskId);
+            }
+        }
+        return retried;
+    }
+
+    default WorkflowRunView cancelRunForTenant(UUID runId, String callerTenantId) {
+        WorkflowRunView run = getRun(runId);
+        if (run != null && callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+            throw new WorkflowRunNotFoundException(runId);
+        }
+        return cancelRun(runId);
+    }
+
+    default StartWorkflowRunResult compensateRunForTenant(UUID runId, String callerTenantId) {
+        WorkflowRunView run = getRun(runId);
+        if (run != null && callerTenantId != null && !callerTenantId.equals(run.tenantId())) {
+            throw new WorkflowRunNotFoundException(runId);
+        }
+        return compensateRun(runId);
+    }
 }

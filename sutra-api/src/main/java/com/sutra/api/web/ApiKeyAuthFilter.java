@@ -4,6 +4,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,27 +28,40 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Optional control-plane authentication and RBAC filter supporting constant-time API keys,
- * HS256 OIDC Bearer JWT verification, role enforcement ({@code ADMIN}, {@code OPERATOR}, {@code VIEWER}),
- * and JWT {@code tenant_id} claim binding.
+ * Control-plane authentication and RBAC filter supporting constant-time API keys with
+ * server-configured role assignment (never trusting caller role headers), HS256 OIDC JWT
+ * verification, role enforcement ({@code ADMIN}, {@code OPERATOR}, {@code VIEWER}), and
+ * verified JWT {@code tenant_id} claim locking.
  */
 @Component
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LoggerFactory.getLogger(ApiKeyAuthFilter.class);
     public static final String API_KEY_HEADER = "X-Sutra-Api-Key";
-    public static final String ROLE_HEADER = "X-Sutra-Role";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final Base64.Decoder URL_DECODER = Base64.getUrlDecoder();
 
     private final boolean enabled;
     private final byte[] expectedKeyBytes;
+    private final String configuredApiKeyRole;
     private final boolean rbacEnabled;
     private final byte[] oidcHmacSecretBytes;
     private final String expectedIssuer;
     private final JsonMapper jsonMapper;
 
     public ApiKeyAuthFilter(boolean enabled, String apiKey) {
-        this(enabled, apiKey, false, "", "", JsonMapper.builder().build());
+        this(enabled, apiKey, false, "ADMIN", "", "", JsonMapper.builder().build());
+    }
+
+    public ApiKeyAuthFilter(
+            boolean enabled,
+            String apiKey,
+            boolean rbacEnabled,
+            String oidcHmacSecret,
+            String expectedIssuer,
+            JsonMapper jsonMapper
+    ) {
+        this(enabled, apiKey, rbacEnabled, "ADMIN", oidcHmacSecret, expectedIssuer, jsonMapper);
     }
 
     @Autowired
@@ -53,6 +69,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             @Value("${sutra.security.enabled:false}") boolean enabled,
             @Value("${sutra.security.api-key:}") String apiKey,
             @Value("${sutra.security.rbac-enabled:false}") boolean rbacEnabled,
+            @Value("${sutra.security.api-key-role:ADMIN}") String apiKeyRole,
             @Value("${sutra.security.oidc.hmac-secret:}") String oidcHmacSecret,
             @Value("${sutra.security.oidc.issuer:}") String expectedIssuer,
             ObjectProvider<JsonMapper> jsonMapperProvider
@@ -61,6 +78,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 enabled,
                 apiKey,
                 rbacEnabled,
+                apiKeyRole,
                 oidcHmacSecret,
                 expectedIssuer,
                 jsonMapperProvider != null
@@ -73,6 +91,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             boolean enabled,
             String apiKey,
             boolean rbacEnabled,
+            String apiKeyRole,
             String oidcHmacSecret,
             String expectedIssuer,
             JsonMapper jsonMapper
@@ -86,6 +105,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
         this.expectedKeyBytes = normalizedKey.getBytes(StandardCharsets.UTF_8);
         this.rbacEnabled = rbacEnabled;
+        this.configuredApiKeyRole = parseRole(apiKeyRole);
         this.oidcHmacSecretBytes = normalizedOidc.getBytes(StandardCharsets.UTF_8);
         this.expectedIssuer = expectedIssuer != null ? expectedIssuer.trim() : "";
         this.jsonMapper = jsonMapper != null ? jsonMapper : JsonMapper.builder().build();
@@ -111,6 +131,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         AuthPrincipal principal = authenticate(request);
         if (principal == null) {
+            log.warn("SECURITY_EVENT=AUTH_FAILED method={} uri={} correlationId={}",
+                    request.getMethod(), request.getRequestURI(), MDC.get(CorrelationIdFilter.MDC_KEY));
             writeProblem(
                     response,
                     HttpServletResponse.SC_UNAUTHORIZED,
@@ -121,11 +143,17 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
+        TenantAndTraceContext.setAuthenticatedRole(principal.role());
         if (principal.tenantId() != null) {
-            TenantAndTraceContext.overrideTenantId(principal.tenantId());
+            TenantAndTraceContext.lockAuthenticatedTenant(principal.tenantId());
+            MDC.put("tenantId", principal.tenantId());
+            response.setHeader(TenantAndTraceFilter.TENANT_HEADER, principal.tenantId());
         }
 
         if (rbacEnabled && !isAuthorized(principal.role(), request.getMethod(), request.getRequestURI())) {
+            log.warn("SECURITY_EVENT=RBAC_DENIED role={} method={} uri={} tenantId={}",
+                    principal.role(), request.getMethod(), request.getRequestURI(),
+                    TenantAndTraceContext.currentTenantId());
             writeProblem(
                     response,
                     HttpServletResponse.SC_FORBIDDEN,
@@ -149,7 +177,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 expectedKeyBytes,
                 presentedKey.getBytes(StandardCharsets.UTF_8)
         )) {
-            return new AuthPrincipal(parseRole(request.getHeader(ROLE_HEADER)), null);
+            return new AuthPrincipal(configuredApiKeyRole, null);
         }
         if (oidcHmacSecretBytes.length > 0 && presentedKey.chars().filter(c -> c == '.').count() == 2) {
             return verifyHs256Jwt(presentedKey);
@@ -178,11 +206,12 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             }
 
             JsonNode claims = jsonMapper.readTree(URL_DECODER.decode(parts[1]));
-            if (claims.hasNonNull("exp")) {
-                long expEpoch = claims.get("exp").asLong(0L);
-                if (Instant.now().getEpochSecond() >= expEpoch) {
-                    return null;
-                }
+            if (!claims.hasNonNull("exp")) {
+                return null;
+            }
+            long expEpoch = claims.get("exp").asLong(0L);
+            if (Instant.now().getEpochSecond() >= expEpoch) {
+                return null;
             }
             if (!expectedIssuer.isEmpty() && !expectedIssuer.equals(claims.path("iss").asString(""))) {
                 return null;
@@ -219,7 +248,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
 
     private static String parseRole(String raw) {
         if (raw == null || raw.isBlank()) {
-            return "ADMIN";
+            return "VIEWER";
         }
         String upper = raw.trim().toUpperCase(Locale.ROOT);
         if ("ADMIN".equals(upper) || "OPERATOR".equals(upper) || "VIEWER".equals(upper)) {

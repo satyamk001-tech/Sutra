@@ -128,7 +128,7 @@ export interface ExecutionEventResponse {
   eventType: string;
   payload: Record<string, unknown>;
   occurredAt: string;
-  outboxStatus: 'RECORDED' | 'PENDING' | 'PUBLISHED';
+  outboxStatus: 'RECORDED' | 'PENDING' | 'PUBLISHED' | 'DEAD_LETTERED';
   publishedAt: string | null;
 }
 
@@ -184,6 +184,7 @@ export interface CreateSchedulePayload {
 
 export interface OutboxStatsResponse {
   pendingCount: number;
+  deadLetterCount?: number;
 }
 
 export interface OutboxRelayResponse {

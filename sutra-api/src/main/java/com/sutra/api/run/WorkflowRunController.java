@@ -70,8 +70,19 @@ public class WorkflowRunController implements DisposableBean {
             @RequestParam(name = "workflowId", required = false) UUID workflowId,
             @RequestParam(name = "tenantId", required = false) String tenantId
     ) {
-        List<WorkflowRunView> matched = (tenantId != null && !tenantId.isBlank())
-                ? workflowRunService.listRecentRuns(limit, status, workflowId, tenantId.trim())
+        String callerTenant = TenantAndTraceContext.currentTenantId();
+        String effectiveTenantId;
+        if (TenantAndTraceContext.isTenantLocked() || !"ADMIN".equals(TenantAndTraceContext.currentRole())) {
+            effectiveTenantId = callerTenant;
+        } else if (tenantId != null && !tenantId.isBlank()) {
+            effectiveTenantId = tenantId.trim();
+        } else if (!TenantAndTraceContext.DEFAULT_TENANT.equals(callerTenant)) {
+            effectiveTenantId = callerTenant;
+        } else {
+            effectiveTenantId = null;
+        }
+        List<WorkflowRunView> matched = effectiveTenantId != null
+                ? workflowRunService.listRecentRuns(limit, status, workflowId, effectiveTenantId)
                 : workflowRunService.listRecentRuns(limit, status, workflowId);
         List<WorkflowRunResponse> runs = matched.stream()
                 .map(WorkflowRunResponse::from)
@@ -105,13 +116,14 @@ public class WorkflowRunController implements DisposableBean {
 
     @GetMapping("/api/runs/{runId}")
     public ResponseEntity<WorkflowRunResponse> getRun(@PathVariable UUID runId) {
-        WorkflowRunView run = workflowRunService.getRun(runId);
+        WorkflowRunView run = workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.from(run));
     }
 
     @GetMapping("/api/runs/{runId}/tasks")
     public ResponseEntity<List<WorkflowRunResponse.TaskSummaryResponse>> listRunTasks(@PathVariable UUID runId) {
-        List<WorkflowRunResponse.TaskSummaryResponse> tasks = workflowRunService.listTasksForRun(runId).stream()
+        List<WorkflowRunResponse.TaskSummaryResponse> tasks = workflowRunService
+                .listTasksForRunForTenant(runId, TenantAndTraceContext.currentTenantId()).stream()
                 .map(WorkflowRunResponse.TaskSummaryResponse::from)
                 .toList();
         return ResponseEntity.ok(tasks);
@@ -119,7 +131,7 @@ public class WorkflowRunController implements DisposableBean {
 
     @GetMapping("/api/runs/{runId}/events")
     public ResponseEntity<List<ExecutionEventResponse>> listRunEvents(@PathVariable UUID runId) {
-        workflowRunService.getRun(runId);
+        workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         List<ExecutionEventResponse> events = executionAuditQueryService.listEventsForRun(runId).stream()
                 .map(ExecutionEventResponse::from)
                 .toList();
@@ -128,21 +140,22 @@ public class WorkflowRunController implements DisposableBean {
 
     @PostMapping("/api/tasks/{taskId}/retry")
     public ResponseEntity<WorkflowRunResponse.TaskSummaryResponse> retryTask(@PathVariable UUID taskId) {
-        TaskView retried = workflowRunService.manualRetryTask(taskId);
+        TaskView retried = workflowRunService.manualRetryTaskForTenant(taskId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.TaskSummaryResponse.from(retried));
     }
 
     @PostMapping("/api/runs/{runId}/cancel")
     @Operation(summary = "Cooperatively cancel an active workflow run")
     public ResponseEntity<WorkflowRunResponse> cancelRun(@PathVariable UUID runId) {
-        WorkflowRunView cancelled = workflowRunService.cancelRun(runId);
+        WorkflowRunView cancelled = workflowRunService.cancelRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         return ResponseEntity.ok(WorkflowRunResponse.from(cancelled));
     }
 
     @PostMapping("/api/runs/{runId}/compensate")
     @Operation(summary = "Launch an idempotent reverse-order Saga compensation run for a failed or cancelled run")
     public ResponseEntity<WorkflowRunResponse> compensateRun(@PathVariable UUID runId) {
-        StartWorkflowRunResult result = workflowRunService.compensateRun(runId);
+        StartWorkflowRunResult result = workflowRunService
+                .compensateRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         WorkflowRunResponse body = WorkflowRunResponse.from(result.run());
         URI location = URI.create("/api/runs/" + body.id());
         if (result.created()) {
@@ -153,7 +166,7 @@ public class WorkflowRunController implements DisposableBean {
 
     @GetMapping(path = "/api/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamRun(@PathVariable UUID runId) {
-        WorkflowRunView initialRun = workflowRunService.getRun(runId);
+        WorkflowRunView initialRun = workflowRunService.getRunForTenant(runId, TenantAndTraceContext.currentTenantId());
         List<ExecutionEventResponse> initialEvents = executionAuditQueryService.listEventsForRun(runId).stream()
                 .map(ExecutionEventResponse::from)
                 .toList();
