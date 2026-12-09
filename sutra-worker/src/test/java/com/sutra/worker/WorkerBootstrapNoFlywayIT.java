@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(
         classes = SutraWorkerApplication.class,
-        webEnvironment = SpringBootTest.WebEnvironment.NONE
+        webEnvironment = SpringBootTest.WebEnvironment.NONE,
+        properties = "sutra.worker.enabled=false"
 )
 @Import(PostgresTestConfig.class)
 class WorkerBootstrapNoFlywayIT {

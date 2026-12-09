@@ -16,3 +16,13 @@ spring:
       ddl-auto: none
   flyway:
     enabled: false
+
+sutra:
+  worker:
+    enabled: true
+    worker-name: ${HOSTNAME:sutra-worker-1}
+    max-concurrency: 4
+    poll-interval: 250ms
+    lease-duration: 30s
+    lease-heartbeat-interval: 5s
+    worker-heartbeat-interval: 10s
