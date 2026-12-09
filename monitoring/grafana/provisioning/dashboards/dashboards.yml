@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: SUTRA Dashboards
+    orgId: 1
+    folder: SUTRA
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

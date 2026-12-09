@@ -121,7 +121,7 @@ SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-
 # Build and start PostgreSQL 18, sutra-api, sutra-worker, and the nginx-served UI
 docker compose --profile fullstack up -d --build
 
-# Optional: include Prometheus scraping sutra-api /actuator/prometheus on http://localhost:9090
+# Optional: include Prometheus (http://localhost:9090) & pre-provisioned Grafana (http://localhost:3001)
 docker compose --profile fullstack --profile monitoring up -d --build
 ```
 
@@ -129,6 +129,7 @@ docker compose --profile fullstack --profile monitoring up -d --build
 - REST API & Swagger UI (`sutra-api`): `http://localhost:8080/swagger-ui.html`
 - Prometheus Scrape Endpoint: `http://localhost:8080/actuator/prometheus`
 - Prometheus UI (`monitoring` profile): `http://localhost:9090`
+- Grafana Dashboard (`monitoring` profile, `admin` / `sutra_dev_password`): `http://localhost:3001`
 
 ### Option B: Local Development Mode
 
@@ -146,11 +147,12 @@ docker compose up -d
 cd sutra-ui && npm install && npm run dev
 ```
 
-To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required) or the full PostgreSQL integration suite:
+To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required), the full PostgreSQL integration suite, or the `k6` burst load benchmark:
 
 ```bash
 ./mvnw -B test       # Unit, WebMvc, ArchUnit, Spring Modulith tests
 ./mvnw -B verify     # Full build + Testcontainers PostgreSQL 18 integration tests
+k6 run benchmarks/k6/order-workflow-load.js
 ```
 
 ---

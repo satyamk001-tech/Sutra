@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(
         classes = SutraApiApplication.class,
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "sutra.bootstrap.seed-order-workflow=false"
 )
 @Import(PostgresTestConfig.class)
 class ApiBootstrapFlywayIT {
