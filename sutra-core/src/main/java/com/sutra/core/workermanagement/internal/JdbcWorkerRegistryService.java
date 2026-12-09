@@ -2,6 +2,7 @@ package com.sutra.core.workermanagement.internal;
 
 import com.sutra.contracts.model.WorkerStatus;
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import com.sutra.core.workermanagement.WorkerRegistryService;
 import com.sutra.core.workermanagement.WorkerView;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -95,8 +96,8 @@ public class JdbcWorkerRegistryService implements WorkerRegistryService {
                 .param("supportedTaskTypes", jsonbCodec.toPgJsonb(normalizedTypes))
                 .param("maxConcurrency", maxConcurrency)
                 .param("status", WorkerStatus.ACTIVE.name())
-                .param("registeredAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("lastHeartbeatAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("registeredAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("lastHeartbeatAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("metadata", jsonbCodec.toPgJsonb(Map.of()))
                 .update();
 

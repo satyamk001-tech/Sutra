@@ -1,6 +1,7 @@
 package com.sutra.core.scheduler.internal;
 
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import com.sutra.core.scheduler.MisfirePolicy;
 import com.sutra.core.scheduler.ScheduleStatus;
 import com.sutra.core.scheduler.ScheduleType;
@@ -86,9 +87,9 @@ public class JdbcScheduleDao {
                 .param("misfirePolicy", misfirePolicy.name())
                 .param("inputPayload", jsonbCodec.toPgJsonb(inputPayload))
                 .param("status", status.name())
-                .param("nextFireAt", toTimestamp(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("createdAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("updatedAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("nextFireAt", PgTimestamps.toUtc(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("createdAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("updatedAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
                 .update();
     }
 
@@ -179,8 +180,8 @@ public class JdbcScheduleDao {
                         WHERE id = :id
                         """)
                 .param("status", status.name())
-                .param("nextFireAt", toTimestamp(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("updatedAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("nextFireAt", PgTimestamps.toUtc(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("updatedAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("id", scheduleId)
                 .update();
     }
@@ -203,10 +204,10 @@ public class JdbcScheduleDao {
                         WHERE id = :id
                         """)
                 .param("status", nextStatus.name())
-                .param("nextFireAt", toTimestamp(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("lastFiredAt", Timestamp.from(firedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("nextFireAt", PgTimestamps.toUtc(nextFireAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("lastFiredAt", PgTimestamps.toUtc(firedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("lastRunId", runId)
-                .param("updatedAt", Timestamp.from(firedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("updatedAt", PgTimestamps.toUtc(firedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("id", scheduleId)
                 .update();
     }
@@ -229,10 +230,6 @@ public class JdbcScheduleDao {
                 toInstant(rs.getTimestamp("created_at")),
                 toInstant(rs.getTimestamp("updated_at"))
         );
-    }
-
-    private static Timestamp toTimestamp(Instant instant) {
-        return instant != null ? Timestamp.from(instant) : null;
     }
 
     private static Instant toInstant(Timestamp timestamp) {

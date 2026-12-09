@@ -1,6 +1,7 @@
 package com.sutra.core.eventsaudit.internal;
 
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import com.sutra.core.eventsaudit.ExecutionAuditQueryService;
 import com.sutra.core.eventsaudit.ExecutionEventRecorder;
 import com.sutra.core.eventsaudit.ExecutionEventView;
@@ -10,7 +11,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
@@ -70,7 +70,7 @@ public class JdbcExecutionAuditService implements ExecutionEventRecorder, Execut
                 .param("taskId", command.taskId(), Types.OTHER)
                 .param("eventType", command.eventType())
                 .param("payload", jsonbCodec.toPgJsonb(command.payload()))
-                .param("occurredAt", Timestamp.from(occurredAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("occurredAt", PgTimestamps.toUtc(occurredAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("outboxStatus", command.outboxStatus().name())
                 .update();
     }

@@ -5,6 +5,7 @@ import com.sutra.contracts.model.BackoffStrategy;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.TaskStatus;
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import org.springframework.jdbc.core.SqlTypeValue;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -12,7 +13,6 @@ import tools.jackson.databind.JsonNode;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Duration;
 import java.time.Instant;
@@ -283,7 +283,7 @@ public class JdbcTaskDispatchDao {
                         WHERE task_id = :taskId
                           AND fencing_token = :fencingToken
                         """)
-                .param("finishedAt", Timestamp.from(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("finishedAt", PgTimestamps.toUtc(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("durationMs", durationMs, Types.BIGINT)
                 .param("outputPayload", jsonbCodec.toPgJsonb(outputPayload))
                 .param("taskId", taskId)
@@ -309,7 +309,7 @@ public class JdbcTaskDispatchDao {
                         WHERE task_id = :taskId
                           AND fencing_token = :fencingToken
                         """)
-                .param("finishedAt", Timestamp.from(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("finishedAt", PgTimestamps.toUtc(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("durationMs", durationMs, Types.BIGINT)
                 .param("errorMessage", errorMessage, Types.VARCHAR)
                 .param("errorStacktrace", errorStacktrace, Types.VARCHAR)
@@ -627,7 +627,7 @@ public class JdbcTaskDispatchDao {
                           AND fencing_token = :fencingToken
                           AND status = 'RUNNING'
                         """)
-                .param("finishedAt", Timestamp.from(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("finishedAt", PgTimestamps.toUtc(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("durationMs", durationMs, Types.BIGINT)
                 .param("taskId", taskId)
                 .param("fencingToken", fencingToken)

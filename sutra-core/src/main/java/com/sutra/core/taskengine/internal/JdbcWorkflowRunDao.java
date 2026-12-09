@@ -6,6 +6,7 @@ import com.sutra.contracts.model.RetryPolicy;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.TaskStatus;
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import com.sutra.core.taskengine.TaskAttemptView;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunView;
@@ -76,8 +77,8 @@ public class JdbcWorkflowRunDao {
                 .param("triggerType", triggerType)
                 .param("idempotencyKey", idempotencyKey, Types.VARCHAR)
                 .param("inputPayload", jsonbCodec.toPgJsonb(inputPayload))
-                .param("createdAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("startedAt", Timestamp.from(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("createdAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("startedAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
                 .update();
     }
 
@@ -139,11 +140,11 @@ public class JdbcWorkflowRunDao {
                     .param("remainingDependencies", task.remainingDependencies())
                     .param(
                             "nextAttemptAt",
-                            task.nextAttemptAt() != null ? Timestamp.from(task.nextAttemptAt()) : null,
+                            PgTimestamps.toUtc(task.nextAttemptAt()),
                             Types.TIMESTAMP_WITH_TIMEZONE
                     )
-                    .param("createdAt", Timestamp.from(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
-                    .param("updatedAt", Timestamp.from(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("createdAt", PgTimestamps.toUtc(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("updatedAt", PgTimestamps.toUtc(task.now()), Types.TIMESTAMP_WITH_TIMEZONE)
                     .update();
         }
     }

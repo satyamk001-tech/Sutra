@@ -1,11 +1,11 @@
 package com.sutra.core.eventsaudit.internal;
 
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.common.PgTimestamps;
 import com.sutra.core.eventsaudit.ExecutionEventView;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
@@ -57,7 +57,7 @@ class JdbcOutboxDao {
                         WHERE id = :id
                         """)
                 .param("id", id)
-                .param("publishedAt", Timestamp.from(publishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("publishedAt", PgTimestamps.toUtc(publishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
                 .update();
     }
 
