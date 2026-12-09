@@ -83,6 +83,22 @@ sutra/
 
 ---
 
+## Planned Frontend & Visual Control Plane
+
+Alongside the core orchestration backend, SUTRA plans a dedicated **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface:
+
+- **3D Isometric Topology Stage (Three.js):** Procedurally visualizes live workflow DAGs as stepped architectural stages connected by bundled dependency conduits—animating parallel fan-out/fan-in joins, JSONB output pulses moving downstream, active worker lease heartbeats, and crash-recovery reclaims in real time.
+- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for crisp, readable inspection of `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, and operator **Retry** / **Cancel** actions via `sutra-api`.
+
+### Visual Direction & UI Concept Previews
+
+| Isometric DAG & Cluster Stage | Frosted Bento Telemetry & Controls |
+| :---: | :---: |
+| ![Isometric 3D Workflow Topology Concept](docs/images/ui-topology-stage.jpg) | ![Frosted Acrylic & Cobalt Telemetry HUD Concept](docs/images/ui-telemetry-bento.jpg) |
+| *Procedural 2.5D/isometric stage showing workflow nodes, bundled dependency conduits, and execution signal pulses.* | *Translucent frosted-white and cobalt bento overlay for throughput metrics, task inspection, and operator controls.* |
+
+---
+
 ## Roadmap
 
 ### Milestone 1 — Core PostgreSQL Orchestration MVP
