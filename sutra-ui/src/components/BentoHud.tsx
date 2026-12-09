@@ -19,6 +19,7 @@ import {
   TaskSummaryResponse,
   WorkflowResponse,
   WorkflowRunResponse,
+  WorkerResponse,
 } from '../types/sutra';
 
 interface BentoHudProps {
@@ -31,8 +32,10 @@ interface BentoHudProps {
   workflow: WorkflowResponse;
   liveWorkflows: WorkflowResponse[];
   liveRuns: WorkflowRunResponse[];
+  liveWorkers: WorkerResponse[];
   onSelectLiveWorkflow: (workflowId: string) => void;
   onSelectLiveRun: (runId: string) => void;
+  onSeedOrderWorkflow: () => void;
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
@@ -75,8 +78,10 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   workflow,
   liveWorkflows,
   liveRuns,
+  liveWorkers,
   onSelectLiveWorkflow,
   onSelectLiveRun,
+  onSeedOrderWorkflow,
   run,
   events,
   selectedTask,
@@ -191,6 +196,14 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   ))}
                 </select>
               )}
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={onSeedOrderWorkflow}
+                style={{ justifyContent: 'center', fontSize: '11.5px', padding: '7px 10px' }}
+              >
+                <Plus size={13} /> Register Order DAG Version
+              </button>
             </div>
           )}
         </div>
@@ -262,7 +275,9 @@ export const BentoHud: React.FC<BentoHudProps> = ({
             <div>
               <div className="tile-value">{runningCount}</div>
               <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginTop: '2px' }}>
-                Active Leased · {failedCount} Blocked
+                {mode === 'live'
+                  ? `${liveWorkers.filter((w) => w.status === 'ACTIVE').length} Nodes Active · ${failedCount} Blocked`
+                  : `Active Leased · ${failedCount} Blocked`}
               </div>
             </div>
             <div className="led-bar">

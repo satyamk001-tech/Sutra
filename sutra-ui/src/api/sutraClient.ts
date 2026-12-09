@@ -2,6 +2,7 @@ import {
   ExecutionEventResponse,
   WorkflowResponse,
   WorkflowRunResponse,
+  WorkerResponse,
 } from '../types/sutra';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -34,6 +35,56 @@ export const sutraApiClient = {
   listWorkflows: () => requestJson<WorkflowResponse[]>('/api/workflows?limit=25'),
 
   listRuns: () => requestJson<WorkflowRunResponse[]>('/api/runs?limit=25'),
+
+  listWorkers: () => requestJson<WorkerResponse[]>('/api/workers?limit=25'),
+
+  registerOrderWorkflowTemplate: () =>
+    requestJson<WorkflowResponse>('/api/workflows', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'order-workflow',
+        description: 'Order payment, parallel inventory & fraud screening, shipment, and confirmation',
+        steps: [
+          {
+            stepKey: 'validate-payment',
+            name: 'Validate Payment',
+            taskType: 'payment.validate',
+            defaultConfig: { gateway: 'stripe', currency: 'USD' },
+          },
+          {
+            stepKey: 'reserve-inventory',
+            name: 'Reserve Inventory',
+            taskType: 'inventory.reserve',
+            defaultConfig: { warehouse: 'us-east-1' },
+          },
+          {
+            stepKey: 'fraud-check',
+            name: 'Fraud Screening',
+            taskType: 'fraud.check',
+            defaultConfig: { model: 'risk-v4' },
+          },
+          {
+            stepKey: 'arrange-shipment',
+            name: 'Arrange Shipment',
+            taskType: 'shipping.arrange',
+            defaultConfig: { carrier: 'priority-air' },
+          },
+          {
+            stepKey: 'send-confirmation',
+            name: 'Send Confirmation',
+            taskType: 'notification.send',
+            defaultConfig: { channel: 'email+webhook' },
+          },
+        ],
+        edges: [
+          { fromStepKey: 'validate-payment', toStepKey: 'reserve-inventory' },
+          { fromStepKey: 'validate-payment', toStepKey: 'fraud-check' },
+          { fromStepKey: 'reserve-inventory', toStepKey: 'arrange-shipment' },
+          { fromStepKey: 'fraud-check', toStepKey: 'arrange-shipment' },
+          { fromStepKey: 'arrange-shipment', toStepKey: 'send-confirmation' },
+        ],
+      }),
+    }),
 
   getWorkflow: (workflowId: string) =>
     requestJson<WorkflowResponse>(`/api/workflows/${workflowId}`),

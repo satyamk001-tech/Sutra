@@ -117,3 +117,17 @@ export interface ExecutionEventResponse {
 export type ControlPlaneMode = 'demo' | 'live';
 
 export type SimulationScenarioId = 'happy' | 'retry' | 'cascade' | 'cancel';
+
+export type WorkerStatus = 'ACTIVE' | 'DRAINING' | 'DEAD' | 'STOPPED';
+
+export interface WorkerResponse {
+  id: string;
+  workerName: string;
+  host: string | null;
+  supportedTaskTypes: string[];
+  maxConcurrency: number;
+  status: WorkerStatus;
+  registeredAt: string;
+  lastHeartbeatAt: string;
+  stoppedAt: string | null;
+}

@@ -16,6 +16,7 @@ import {
   SimulationScenarioId,
   WorkflowResponse,
   WorkflowRunResponse,
+  WorkerResponse,
 } from './types/sutra';
 
 export const App: React.FC = () => {
@@ -29,6 +30,7 @@ export const App: React.FC = () => {
 
   const [liveWorkflows, setLiveWorkflows] = useState<WorkflowResponse[]>([]);
   const [liveRuns, setLiveRuns] = useState<WorkflowRunResponse[]>([]);
+  const [liveWorkers, setLiveWorkers] = useState<WorkerResponse[]>([]);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowResponse>(DEMO_ORDER_WORKFLOW);
   const [activeLiveRun, setActiveLiveRun] = useState<WorkflowRunResponse | null>(null);
   const [liveEvents, setLiveEvents] = useState<ExecutionEventResponse[]>([]);
@@ -50,12 +52,14 @@ export const App: React.FC = () => {
 
   const loadLiveState = useCallback(async (preferredRunId?: string) => {
     try {
-      const [workflows, runs] = await Promise.all([
+      const [workflows, runs, workers] = await Promise.all([
         sutraApiClient.listWorkflows(),
         sutraApiClient.listRuns(),
+        sutraApiClient.listWorkers(),
       ]);
       setLiveWorkflows(workflows);
       setLiveRuns(runs);
+      setLiveWorkers(workers);
       setApiError(null);
 
       const targetRun =
@@ -159,6 +163,16 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSeedOrderWorkflow = async () => {
+    try {
+      const created = await sutraApiClient.registerOrderWorkflowTemplate();
+      setActiveWorkflow(created);
+      await loadLiveState();
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to register Order workflow');
+    }
+  };
+
   return (
     <div className="app-shell">
       <SutraTopologyStage
@@ -179,6 +193,7 @@ export const App: React.FC = () => {
         workflow={currentWorkflow}
         liveWorkflows={liveWorkflows}
         liveRuns={liveRuns}
+        liveWorkers={liveWorkers}
         onSelectLiveWorkflow={(workflowId) => {
           const found = liveWorkflows.find((w) => w.id === workflowId);
           if (found) setActiveWorkflow(found);
@@ -186,6 +201,7 @@ export const App: React.FC = () => {
         onSelectLiveRun={(runId) => {
           void loadLiveState(runId);
         }}
+        onSeedOrderWorkflow={handleSeedOrderWorkflow}
         run={currentRun}
         events={currentEvents}
         selectedTask={selectedTask}
