@@ -41,6 +41,8 @@ export const App: React.FC = () => {
 
   const [selectedStepKey, setSelectedStepKey] = useState<string | null>('validate-payment');
   const [resetCameraSignal, setResetCameraSignal] = useState<number>(0);
+  const [focusCameraSignal, setFocusCameraSignal] = useState<number>(0);
+  const [autoOrbit, setAutoOrbit] = useState<boolean>(false);
   const [sceneTheme, setSceneTheme] = useState<SceneTheme>('studio');
 
   // Advance Demo simulation cleanly every 1.15s while playing
@@ -243,6 +245,8 @@ export const App: React.FC = () => {
         selectedStepKey={selectedTask?.stepKey ?? selectedStepKey}
         onSelectStep={setSelectedStepKey}
         resetCameraSignal={resetCameraSignal}
+        focusCameraSignal={focusCameraSignal}
+        autoOrbit={autoOrbit}
         sceneTheme={sceneTheme}
       />
 
@@ -276,6 +280,9 @@ export const App: React.FC = () => {
         onRetryTask={handleRetryTask}
         onCancelRun={handleCancelRun}
         onResetCamera={() => setResetCameraSignal((n) => n + 1)}
+        onFocusSelectedNode={() => setFocusCameraSignal((n) => n + 1)}
+        autoOrbit={autoOrbit}
+        onToggleAutoOrbit={() => setAutoOrbit((v) => !v)}
         onRefreshLive={() => void loadLiveState(activeLiveRun?.id)}
         sceneTheme={sceneTheme}
         onToggleSceneTheme={() => setSceneTheme((t) => (t === 'studio' ? 'unreal' : 'studio'))}

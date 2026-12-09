@@ -4,6 +4,7 @@ import {
   Box,
   CalendarClock,
   Compass,
+  Crosshair,
   ExternalLink,
   KeyRound,
   Moon,
@@ -11,6 +12,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rotate3d,
   RotateCcw,
   Server,
   Sun,
@@ -58,6 +60,9 @@ interface BentoHudProps {
   onRetryTask: (taskId: string) => void;
   onCancelRun: () => void;
   onResetCamera: () => void;
+  onFocusSelectedNode: () => void;
+  autoOrbit: boolean;
+  onToggleAutoOrbit: () => void;
   onRefreshLive: () => void;
   sceneTheme: SceneTheme;
   onToggleSceneTheme: () => void;
@@ -110,12 +115,15 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onRetryTask,
   onCancelRun,
   onResetCamera,
+  onFocusSelectedNode,
+  autoOrbit,
+  onToggleAutoOrbit,
   onRefreshLive,
   sceneTheme,
   onToggleSceneTheme,
   apiError,
 }) => {
-  const [payloadTab, setPayloadTab] = useState<'input' | 'output' | 'attempts'>('input');
+  const [payloadTab, setPayloadTab] = useState<'input' | 'output' | 'attempts' | 'run'>('input');
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [workflowJsonText, setWorkflowJsonText] = useState(() =>
     JSON.stringify(
@@ -649,6 +657,16 @@ export const BentoHud: React.FC<BentoHudProps> = ({
 
         <button
           type="button"
+          className={`pill-btn ${autoOrbit ? 'primary' : ''}`}
+          onClick={onToggleAutoOrbit}
+          title="Toggle 3D Viewport Turntable Orbit"
+        >
+          <Rotate3d size={14} />
+          Orbit
+        </button>
+
+        <button
+          type="button"
           className="pill-btn"
           onClick={onToggleSceneTheme}
           title={sceneTheme === 'studio' ? 'Switch to Unreal Dark Viewport' : 'Switch to Studio Alabaster Viewport'}
@@ -670,15 +688,28 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 {selectedTask ? selectedTask.stepKey : 'Select a Node'}
               </div>
             </div>
-            {selectedTask?.status === 'FAILED' && (
-              <button
-                type="button"
-                className="pill-btn primary"
-                onClick={() => onRetryTask(selectedTask.id)}
-              >
-                <RotateCcw size={13} /> Retry Task
-              </button>
-            )}
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              {selectedTask && (
+                <button
+                  type="button"
+                  className="pill-btn"
+                  style={{ padding: '5px 9px', fontSize: '11px' }}
+                  onClick={onFocusSelectedNode}
+                  title="Focus Camera on Selected 3D Node"
+                >
+                  <Crosshair size={12} /> Focus
+                </button>
+              )}
+              {selectedTask?.status === 'FAILED' && (
+                <button
+                  type="button"
+                  className="pill-btn primary"
+                  onClick={() => onRetryTask(selectedTask.id)}
+                >
+                  <RotateCcw size={13} /> Retry Task
+                </button>
+              )}
+            </div>
           </div>
 
           {selectedTask && (
@@ -757,7 +788,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               <div>
                 <div
                   className="segmented-control"
-                  style={{ marginBottom: '8px', gridTemplateColumns: '1fr 1fr 1fr' }}
+                  style={{ marginBottom: '8px', gridTemplateColumns: '1fr 1fr 1fr 1fr' }}
                 >
                   <button
                     type="button"
@@ -780,13 +811,22 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   >
                     attempts ({selectedTask.attempts?.length ?? 0})
                   </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${payloadTab === 'run' ? 'active' : ''}`}
+                    onClick={() => setPayloadTab('run')}
+                  >
+                    run
+                  </button>
                 </div>
                 {payloadTab !== 'attempts' ? (
                   <pre className="json-box">
                     {JSON.stringify(
                       payloadTab === 'input'
                         ? selectedTask.inputPayload
-                        : (selectedTask.outputPayload ?? { status: 'pending' }),
+                        : payloadTab === 'output'
+                          ? (selectedTask.outputPayload ?? { status: 'pending' })
+                          : (run.outputPayload ?? { runStatus: run.status, input: run.inputPayload }),
                       null,
                       2
                     )}

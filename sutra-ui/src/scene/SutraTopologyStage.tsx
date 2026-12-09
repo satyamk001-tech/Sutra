@@ -18,6 +18,8 @@ interface SutraTopologyStageProps {
   selectedStepKey: string | null;
   onSelectStep: (stepKey: string) => void;
   resetCameraSignal: number;
+  focusCameraSignal?: number;
+  autoOrbit?: boolean;
   sceneTheme?: SceneTheme;
 }
 
@@ -117,6 +119,8 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
   selectedStepKey,
   onSelectStep,
   resetCameraSignal,
+  focusCameraSignal = 0,
+  autoOrbit = false,
   sceneTheme = 'studio',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +129,8 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
   const selectedRef = useRef<string | null>(selectedStepKey);
   const onSelectRef = useRef(onSelectStep);
   const resetCamRef = useRef<(() => void) | null>(null);
+  const focusNodeRef = useRef<((stepKey: string) => void) | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
 
   tasksRef.current = tasks;
   selectedRef.current = selectedStepKey;
@@ -135,6 +141,19 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
       resetCamRef.current();
     }
   }, [resetCameraSignal]);
+
+  useEffect(() => {
+    if (focusCameraSignal > 0 && selectedRef.current && focusNodeRef.current) {
+      focusNodeRef.current(selectedRef.current);
+    }
+  }, [focusCameraSignal]);
+
+  useEffect(() => {
+    if (controlsRef.current) {
+      controlsRef.current.autoRotate = Boolean(autoOrbit);
+      controlsRef.current.autoRotateSpeed = 0.65;
+    }
+  }, [autoOrbit]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -196,22 +215,33 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
-    controls.minDistance = 8.5;
+    controls.minDistance = 6.5;
     controls.maxDistance = 38;
     controls.maxPolarAngle = Math.PI / 2.22;
     controls.minPolarAngle = Math.PI / 7;
     controls.target.copy(defaultTarget);
+    controls.autoRotate = Boolean(autoOrbit);
+    controls.autoRotateSpeed = 0.65;
+    controlsRef.current = controls;
 
-    let cameraResetProgress = 0;
-    let isResettingCamera = false;
-    const resetStartPos = new THREE.Vector3();
-    const resetStartTarget = new THREE.Vector3();
+    let cameraTweenProgress = 0;
+    let isTweeningCamera = false;
+    const tweenStartPos = new THREE.Vector3();
+    const tweenStartTarget = new THREE.Vector3();
+    const tweenGoalPos = new THREE.Vector3();
+    const tweenGoalTarget = new THREE.Vector3();
+
+    const startCameraGlide = (goalPos: THREE.Vector3, goalTarget: THREE.Vector3) => {
+      tweenStartPos.copy(camera.position);
+      tweenStartTarget.copy(controls.target);
+      tweenGoalPos.copy(goalPos);
+      tweenGoalTarget.copy(goalTarget);
+      cameraTweenProgress = 0;
+      isTweeningCamera = true;
+    };
 
     resetCamRef.current = () => {
-      resetStartPos.copy(camera.position);
-      resetStartTarget.copy(controls.target);
-      cameraResetProgress = 0;
-      isResettingCamera = true;
+      startCameraGlide(defaultCamPos, defaultTarget);
     };
 
     // High-dynamic architectural key, fill, and rim lighting rig
@@ -736,9 +766,20 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
       return null;
     };
 
+    focusNodeRef.current = (stepKey: string) => {
+      const targetPos = nodePosMap.get(stepKey);
+      if (!targetPos) {
+        return;
+      }
+      startCameraGlide(
+        new THREE.Vector3(targetPos.x + 5.6, 6.2, targetPos.z + 7.4),
+        new THREE.Vector3(targetPos.x, 0.9, targetPos.z)
+      );
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
-      isResettingCamera = false;
+      isTweeningCamera = false;
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -756,9 +797,18 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
       }
     };
 
+    const handleDoubleClick = (e: MouseEvent) => {
+      const hit = getStepKeyAtPointer(e.clientX, e.clientY);
+      if (hit && focusNodeRef.current) {
+        onSelectRef.current(hit);
+        focusNodeRef.current(hit);
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('dblclick', handleDoubleClick);
 
     const handleResize = () => {
       if (!container) return;
@@ -782,13 +832,13 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
 
-      if (isResettingCamera) {
-        cameraResetProgress = Math.min(1, cameraResetProgress + delta * 2.8);
-        const ease = 1 - Math.pow(1 - cameraResetProgress, 3);
-        camera.position.lerpVectors(resetStartPos, defaultCamPos, ease);
-        controls.target.lerpVectors(resetStartTarget, defaultTarget, ease);
-        if (cameraResetProgress >= 1) {
-          isResettingCamera = false;
+      if (isTweeningCamera) {
+        cameraTweenProgress = Math.min(1, cameraTweenProgress + delta * 2.5);
+        const ease = 1 - Math.pow(1 - cameraTweenProgress, 3);
+        camera.position.lerpVectors(tweenStartPos, tweenGoalPos, ease);
+        controls.target.lerpVectors(tweenStartTarget, tweenGoalTarget, ease);
+        if (cameraTweenProgress >= 1) {
+          isTweeningCamera = false;
         }
       }
 
@@ -972,6 +1022,8 @@ export const SutraTopologyStage: React.FC<SutraTopologyStageProps> = ({
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('dblclick', handleDoubleClick);
+      controlsRef.current = null;
       controls.dispose();
       composer.dispose();
       envRT.dispose();
