@@ -1,7 +1,9 @@
 import {
+  AttemptStatus,
   ExecutionEventResponse,
   RunStatus,
   SimulationScenarioId,
+  TaskAttemptDto,
   TaskSummaryResponse,
   WorkflowResponse,
   WorkflowRunResponse,
@@ -203,6 +205,7 @@ export function createInitialSimulation(
       startedAt: null,
       finishedAt: null,
       updatedAt: now,
+      attempts: [],
     };
   });
 
@@ -300,7 +303,10 @@ export function stepSimulation(state: SimulationState): SimulationState {
 
   const now = new Date().toISOString();
   const nextTick = state.tick + 1;
-  const tasks = run.tasks.map((t) => ({ ...t }));
+  const tasks = run.tasks.map((t) => ({
+    ...t,
+    attempts: (t.attempts ?? []).map((a) => ({ ...a })),
+  }));
   let events = [...state.events];
   let runStatus: RunStatus = run.status;
   let failureReason = run.failureReason;
@@ -314,6 +320,25 @@ export function stepSimulation(state: SimulationState): SimulationState {
   const shipment = findTask(tasks, 'arrange-shipment');
   const confirm = findTask(tasks, 'send-confirmation');
 
+  const closeLastAttempt = (
+    task: TaskSummaryResponse,
+    status: AttemptStatus,
+    errorMessage: string | null
+  ) => {
+    const attempts = [...(task.attempts ?? [])];
+    const last = attempts[attempts.length - 1];
+    if (last && last.status === 'RUNNING') {
+      attempts[attempts.length - 1] = {
+        ...last,
+        status,
+        finishedAt: now,
+        durationMs: 1150,
+        errorMessage,
+      };
+      task.attempts = attempts;
+    }
+  };
+
   const claimTask = (task: TaskSummaryResponse, workerId: string) => {
     task.status = 'RUNNING';
     task.attemptCount += 1;
@@ -323,6 +348,18 @@ export function stepSimulation(state: SimulationState): SimulationState {
     task.lastHeartbeatAt = now;
     task.startedAt = task.startedAt ?? now;
     task.updatedAt = now;
+    const newAttempt: TaskAttemptDto = {
+      id: `${task.id}-att-${task.attemptCount}`,
+      attemptNumber: task.attemptCount,
+      fencingToken: task.fencingToken,
+      workerId,
+      status: 'RUNNING',
+      startedAt: now,
+      finishedAt: null,
+      durationMs: null,
+      errorMessage: null,
+    };
+    task.attempts = [...(task.attempts ?? []), newAttempt];
     events = appendEvent(
       events,
       run.id,
@@ -342,6 +379,7 @@ export function stepSimulation(state: SimulationState): SimulationState {
     task.leaseExpiresAt = null;
     task.finishedAt = now;
     task.updatedAt = now;
+    closeLastAttempt(task, 'SUCCEEDED', null);
     events = appendEvent(
       events,
       run.id,
@@ -362,6 +400,7 @@ export function stepSimulation(state: SimulationState): SimulationState {
         task.leaseExpiresAt = null;
         task.finishedAt = now;
         task.updatedAt = now;
+        closeLastAttempt(task, 'CANCELLED', 'Cancelled via cooperative heartbeat');
         events = appendEvent(
           events,
           run.id,
@@ -449,6 +488,7 @@ export function stepSimulation(state: SimulationState): SimulationState {
         inventory.lastError = 'Transient warehouse lock timeout (will retry)';
         inventory.nextAttemptAt = now;
         inventory.updatedAt = now;
+        closeLastAttempt(inventory, 'FAILED', inventory.lastError);
         events = appendEvent(
           events,
           run.id,
@@ -465,6 +505,7 @@ export function stepSimulation(state: SimulationState): SimulationState {
         inventory.leaseExpiresAt = null;
         inventory.finishedAt = now;
         inventory.lastError = 'Inventory reservation rejected: SKU-404 out of stock';
+        closeLastAttempt(inventory, 'FAILED', inventory.lastError);
         shipment.status = 'UPSTREAM_FAILED';
         shipment.finishedAt = now;
         shipment.lastError = "Upstream task 'reserve-inventory' failed";

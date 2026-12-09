@@ -36,6 +36,7 @@ interface BentoHudProps {
   onSelectLiveWorkflow: (workflowId: string) => void;
   onSelectLiveRun: (runId: string) => void;
   onSeedOrderWorkflow: () => void;
+  onRegisterCustomWorkflow: (definition: unknown) => Promise<void>;
   run: WorkflowRunResponse;
   events: ExecutionEventResponse[];
   selectedTask: TaskSummaryResponse | null;
@@ -82,6 +83,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onSelectLiveWorkflow,
   onSelectLiveRun,
   onSeedOrderWorkflow,
+  onRegisterCustomWorkflow,
   run,
   events,
   selectedTask,
@@ -92,7 +94,52 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onRefreshLive,
   apiError,
 }) => {
-  const [payloadTab, setPayloadTab] = useState<'input' | 'output'>('input');
+  const [payloadTab, setPayloadTab] = useState<'input' | 'output' | 'attempts'>('input');
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [workflowJsonText, setWorkflowJsonText] = useState(() =>
+    JSON.stringify(
+      {
+        name: 'custom-order-flow',
+        description: 'Custom workflow registered from SUTRA control plane',
+        steps: [
+          { stepKey: 'validate', name: 'Validate Payment', taskType: 'payment.validate' },
+          { stepKey: 'reserve', name: 'Reserve Inventory', taskType: 'inventory.reserve' },
+          { stepKey: 'fraud', name: 'Fraud Check', taskType: 'fraud.check' },
+          { stepKey: 'ship', name: 'Arrange Shipment', taskType: 'shipping.arrange' },
+        ],
+        edges: [
+          { fromStepKey: 'validate', toStepKey: 'reserve' },
+          { fromStepKey: 'validate', toStepKey: 'fraud' },
+          { fromStepKey: 'reserve', toStepKey: 'ship' },
+          { fromStepKey: 'fraud', toStepKey: 'ship' },
+        ],
+      },
+      null,
+      2
+    )
+  );
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [submittingWorkflow, setSubmittingWorkflow] = useState(false);
+
+  const handleCustomWorkflowSubmit = async () => {
+    setModalError(null);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(workflowJsonText);
+    } catch {
+      setModalError('Invalid JSON syntax in workflow definition.');
+      return;
+    }
+    setSubmittingWorkflow(true);
+    try {
+      await onRegisterCustomWorkflow(parsed);
+      setShowRegisterModal(false);
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Failed to register workflow');
+    } finally {
+      setSubmittingWorkflow(false);
+    }
+  };
 
   const totalTasks = Math.max(1, run.tasks.length);
   const succeededCount = run.tasks.filter((t) => t.status === 'SUCCEEDED').length;
@@ -196,14 +243,27 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                   ))}
                 </select>
               )}
-              <button
-                type="button"
-                className="pill-btn"
-                onClick={onSeedOrderWorkflow}
-                style={{ justifyContent: 'center', fontSize: '11.5px', padding: '7px 10px' }}
-              >
-                <Plus size={13} /> Register Order DAG Version
-              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={onSeedOrderWorkflow}
+                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 8px' }}
+                >
+                  <Plus size={12} /> Seed Order DAG
+                </button>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  onClick={() => {
+                    setModalError(null);
+                    setShowRegisterModal(true);
+                  }}
+                  style={{ justifyContent: 'center', fontSize: '11px', padding: '7px 8px' }}
+                >
+                  Custom DAG
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -417,31 +477,71 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               </div>
 
               <div>
-                <div className="segmented-control" style={{ marginBottom: '8px' }}>
+                <div
+                  className="segmented-control"
+                  style={{ marginBottom: '8px', gridTemplateColumns: '1fr 1fr 1fr' }}
+                >
                   <button
                     type="button"
                     className={`seg-btn ${payloadTab === 'input' ? 'active' : ''}`}
                     onClick={() => setPayloadTab('input')}
                   >
-                    inputPayload
+                    input
                   </button>
                   <button
                     type="button"
                     className={`seg-btn ${payloadTab === 'output' ? 'active' : ''}`}
                     onClick={() => setPayloadTab('output')}
                   >
-                    outputPayload
+                    output
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${payloadTab === 'attempts' ? 'active' : ''}`}
+                    onClick={() => setPayloadTab('attempts')}
+                  >
+                    attempts ({selectedTask.attempts?.length ?? 0})
                   </button>
                 </div>
-                <pre className="json-box">
-                  {JSON.stringify(
-                    payloadTab === 'input'
-                      ? selectedTask.inputPayload
-                      : (selectedTask.outputPayload ?? { status: 'pending' }),
-                    null,
-                    2
-                  )}
-                </pre>
+                {payloadTab !== 'attempts' ? (
+                  <pre className="json-box">
+                    {JSON.stringify(
+                      payloadTab === 'input'
+                        ? selectedTask.inputPayload
+                        : (selectedTask.outputPayload ?? { status: 'pending' }),
+                      null,
+                      2
+                    )}
+                  </pre>
+                ) : (
+                  <div className="event-feed">
+                    {(selectedTask.attempts ?? []).length === 0 ? (
+                      <div className="node-tag-meta" style={{ padding: '6px 2px' }}>
+                        No execution attempts recorded yet.
+                      </div>
+                    ) : (
+                      (selectedTask.attempts ?? []).map((att) => (
+                        <div key={att.id} className="event-item">
+                          <div className="event-item-top">
+                            <span className="event-name">
+                              Attempt #{att.attemptNumber} · token #{att.fencingToken}
+                            </span>
+                            <span className="event-time">{att.status}</span>
+                          </div>
+                          <div className="node-tag-meta">
+                            worker={att.workerId ? att.workerId.slice(0, 8) : 'n/a'} · duration=
+                            {att.durationMs != null ? `${att.durationMs}ms` : 'running'}
+                          </div>
+                          {att.errorMessage && (
+                            <div style={{ fontSize: '11px', color: '#b91c1c', marginTop: '2px' }}>
+                              {att.errorMessage}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -468,6 +568,102 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           </div>
         </div>
       </aside>
+
+      {showRegisterModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.28)',
+            backdropFilter: 'blur(6px)',
+            display: 'grid',
+            placeItems: 'center',
+            pointerEvents: 'auto',
+            zIndex: 50,
+            padding: '20px',
+          }}
+        >
+          <div
+            className="bento-glass"
+            style={{
+              width: 'min(560px, 95vw)',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div className="tile-label" style={{ color: 'var(--ink-muted)' }}>
+                  POST /api/workflows
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 700, marginTop: '2px' }}>
+                  Register Custom DAG Definition
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowRegisterModal(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            {modalError && (
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  color: '#991b1b',
+                  background: 'rgba(254, 242, 242, 0.94)',
+                  border: '1px solid rgba(252, 165, 165, 0.8)',
+                  padding: '8px 10px',
+                  borderRadius: '10px',
+                }}
+              >
+                {modalError}
+              </div>
+            )}
+
+            <textarea
+              value={workflowJsonText}
+              onChange={(e) => setWorkflowJsonText(e.target.value)}
+              spellCheck={false}
+              style={{
+                width: '100%',
+                height: '280px',
+                borderRadius: '14px',
+                border: '1px solid rgba(203, 213, 225, 0.85)',
+                background: 'rgba(248, 250, 252, 0.92)',
+                padding: '12px',
+                fontFamily: 'var(--mono)',
+                fontSize: '11.5px',
+                color: '#0f172a',
+                resize: 'vertical',
+              }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => setShowRegisterModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="pill-btn primary"
+                onClick={() => void handleCustomWorkflowSubmit()}
+                disabled={submittingWorkflow}
+              >
+                {submittingWorkflow ? 'Validating DAG...' : 'Validate & Register'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

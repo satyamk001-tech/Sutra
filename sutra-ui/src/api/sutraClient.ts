@@ -38,6 +38,12 @@ export const sutraApiClient = {
 
   listWorkers: () => requestJson<WorkerResponse[]>('/api/workers?limit=25'),
 
+  registerWorkflow: (definition: unknown) =>
+    requestJson<WorkflowResponse>('/api/workflows', {
+      method: 'POST',
+      body: JSON.stringify(definition),
+    }),
+
   registerOrderWorkflowTemplate: () =>
     requestJson<WorkflowResponse>('/api/workflows', {
       method: 'POST',

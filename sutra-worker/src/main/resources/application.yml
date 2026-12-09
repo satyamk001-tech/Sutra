@@ -4,6 +4,9 @@ spring:
   main:
     web-application-type: none
   datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/sutra}
+    username: ${SPRING_DATASOURCE_USERNAME:sutra}
+    password: ${SPRING_DATASOURCE_PASSWORD:sutra_dev_password}
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2

@@ -2,6 +2,7 @@ package com.sutra.api.run;
 
 import com.sutra.api.web.SutraApiExceptionHandler;
 import com.sutra.contracts.model.AggregateType;
+import com.sutra.contracts.model.AttemptStatus;
 import com.sutra.contracts.model.OutboxStatus;
 import com.sutra.contracts.model.RetryPolicy;
 import com.sutra.contracts.model.RunStatus;
@@ -12,6 +13,7 @@ import com.sutra.core.eventsaudit.ExecutionEventView;
 import com.sutra.core.taskengine.InvalidRunStateException;
 import com.sutra.core.taskengine.InvalidTaskStateException;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
+import com.sutra.core.taskengine.TaskAttemptView;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
@@ -266,5 +268,61 @@ class WorkflowRunControllerWebMvcTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type").value("urn:sutra:problem:invalid-run-state"))
                 .andExpect(jsonPath("$.currentStatus").value("COMPLETED"));
+    }
+
+    @Test
+    void listsRunTasksIncludingAttemptHistory() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        UUID workerId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T10:00:00Z");
+
+        when(workflowRunService.listTasksForRun(runId)).thenReturn(List.of(
+                new TaskView(
+                        taskId,
+                        runId,
+                        UUID.randomUUID(),
+                        "validate-payment",
+                        "payment.validate",
+                        TaskStatus.SUCCEEDED,
+                        jsonMapper.createObjectNode().put("orderId", "ord-9"),
+                        jsonMapper.createObjectNode().put("paymentAuthorized", true),
+                        1,
+                        RetryPolicy.defaults(),
+                        0,
+                        1L,
+                        null,
+                        null,
+                        null,
+                        now,
+                        null,
+                        now,
+                        now,
+                        now,
+                        now,
+                        List.of(new TaskAttemptView(
+                                attemptId,
+                                taskId,
+                                runId,
+                                1,
+                                1L,
+                                workerId,
+                                AttemptStatus.SUCCEEDED,
+                                now.minusSeconds(2),
+                                now,
+                                2000L,
+                                null
+                        ))
+                )
+        ));
+
+        mockMvc.perform(get("/api/runs/{runId}/tasks", runId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].stepKey").value("validate-payment"))
+                .andExpect(jsonPath("$[0].attempts[0].attemptNumber").value(1))
+                .andExpect(jsonPath("$[0].attempts[0].fencingToken").value(1))
+                .andExpect(jsonPath("$[0].attempts[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$[0].attempts[0].durationMs").value(2000));
     }
 }

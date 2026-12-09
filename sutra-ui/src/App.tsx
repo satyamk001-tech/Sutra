@@ -173,6 +173,12 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRegisterCustomWorkflow = async (definition: unknown) => {
+    const created = await sutraApiClient.registerWorkflow(definition);
+    setActiveWorkflow(created);
+    await loadLiveState();
+  };
+
   return (
     <div className="app-shell">
       <SutraTopologyStage
@@ -202,6 +208,7 @@ export const App: React.FC = () => {
           void loadLiveState(runId);
         }}
         onSeedOrderWorkflow={handleSeedOrderWorkflow}
+        onRegisterCustomWorkflow={handleRegisterCustomWorkflow}
         run={currentRun}
         events={currentEvents}
         selectedTask={selectedTask}

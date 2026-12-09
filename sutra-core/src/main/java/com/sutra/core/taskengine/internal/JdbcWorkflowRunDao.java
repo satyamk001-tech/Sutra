@@ -1,10 +1,12 @@
 package com.sutra.core.taskengine.internal;
 
+import com.sutra.contracts.model.AttemptStatus;
 import com.sutra.contracts.model.BackoffStrategy;
 import com.sutra.contracts.model.RetryPolicy;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.TaskStatus;
 import com.sutra.core.common.JsonbCodec;
+import com.sutra.core.taskengine.TaskAttemptView;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunView;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -14,7 +16,10 @@ import tools.jackson.databind.JsonNode;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -289,6 +294,7 @@ public class JdbcWorkflowRunDao {
     }
 
     public Optional<TaskView> findTaskById(UUID taskId) {
+        List<TaskAttemptView> attempts = findAttemptsByTaskId(taskId);
         return jdbcClient.sql("""
                         SELECT id,
                                run_id,
@@ -319,11 +325,15 @@ public class JdbcWorkflowRunDao {
                         WHERE id = :taskId
                         """)
                 .param("taskId", taskId)
-                .query((rs, rowNum) -> mapTaskRow(rs))
+                .query((rs, rowNum) -> mapTaskRow(rs, attempts))
                 .optional();
     }
 
     public List<TaskView> findTasksByRunId(UUID runId) {
+        Map<UUID, List<TaskAttemptView>> attemptsByTask = new LinkedHashMap<>();
+        for (TaskAttemptView attempt : findAttemptsByRunId(runId)) {
+            attemptsByTask.computeIfAbsent(attempt.taskId(), ignored -> new ArrayList<>()).add(attempt);
+        }
         return jdbcClient.sql("""
                         SELECT id,
                                run_id,
@@ -355,11 +365,77 @@ public class JdbcWorkflowRunDao {
                         ORDER BY created_at ASC, step_key ASC
                         """)
                 .param("runId", runId)
-                .query((rs, rowNum) -> mapTaskRow(rs))
+                .query((rs, rowNum) -> {
+                    UUID taskId = rs.getObject("id", UUID.class);
+                    return mapTaskRow(rs, attemptsByTask.getOrDefault(taskId, List.of()));
+                })
                 .list();
     }
 
-    private TaskView mapTaskRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+    private List<TaskAttemptView> findAttemptsByRunId(UUID runId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               task_id,
+                               run_id,
+                               attempt_number,
+                               fencing_token,
+                               worker_id,
+                               status,
+                               started_at,
+                               finished_at,
+                               duration_ms,
+                               error_message
+                        FROM task_attempts
+                        WHERE run_id = :runId
+                        ORDER BY attempt_number ASC
+                        """)
+                .param("runId", runId)
+                .query((rs, rowNum) -> mapAttemptRow(rs))
+                .list();
+    }
+
+    private List<TaskAttemptView> findAttemptsByTaskId(UUID taskId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               task_id,
+                               run_id,
+                               attempt_number,
+                               fencing_token,
+                               worker_id,
+                               status,
+                               started_at,
+                               finished_at,
+                               duration_ms,
+                               error_message
+                        FROM task_attempts
+                        WHERE task_id = :taskId
+                        ORDER BY attempt_number ASC
+                        """)
+                .param("taskId", taskId)
+                .query((rs, rowNum) -> mapAttemptRow(rs))
+                .list();
+    }
+
+    private static TaskAttemptView mapAttemptRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        long durationRaw = rs.getLong("duration_ms");
+        Long durationMs = rs.wasNull() ? null : durationRaw;
+        return new TaskAttemptView(
+                rs.getObject("id", UUID.class),
+                rs.getObject("task_id", UUID.class),
+                rs.getObject("run_id", UUID.class),
+                rs.getInt("attempt_number"),
+                rs.getLong("fencing_token"),
+                rs.getObject("worker_id", UUID.class),
+                AttemptStatus.valueOf(rs.getString("status")),
+                toInstant(rs.getTimestamp("started_at")),
+                toInstant(rs.getTimestamp("finished_at")),
+                durationMs,
+                rs.getString("error_message")
+        );
+    }
+
+    private TaskView mapTaskRow(java.sql.ResultSet rs, List<TaskAttemptView> attempts)
+            throws java.sql.SQLException {
         return new TaskView(
                 rs.getObject("id", UUID.class),
                 rs.getObject("run_id", UUID.class),
@@ -389,7 +465,8 @@ public class JdbcWorkflowRunDao {
                 toInstant(rs.getTimestamp("created_at")),
                 toInstant(rs.getTimestamp("started_at")),
                 toInstant(rs.getTimestamp("finished_at")),
-                toInstant(rs.getTimestamp("updated_at"))
+                toInstant(rs.getTimestamp("updated_at")),
+                attempts
         );
     }
 

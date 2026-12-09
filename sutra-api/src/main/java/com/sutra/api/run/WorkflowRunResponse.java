@@ -1,8 +1,10 @@
 package com.sutra.api.run;
 
+import com.sutra.contracts.model.AttemptStatus;
 import com.sutra.contracts.model.RetryPolicy;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.TaskStatus;
+import com.sutra.core.taskengine.TaskAttemptView;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowRunView;
 import tools.jackson.databind.JsonNode;
@@ -71,7 +73,8 @@ public record WorkflowRunResponse(
             Instant createdAt,
             Instant startedAt,
             Instant finishedAt,
-            Instant updatedAt
+            Instant updatedAt,
+            List<AttemptSummaryResponse> attempts
     ) {
         public static TaskSummaryResponse from(TaskView task) {
             return new TaskSummaryResponse(
@@ -95,7 +98,34 @@ public record WorkflowRunResponse(
                     task.createdAt(),
                     task.startedAt(),
                     task.finishedAt(),
-                    task.updatedAt()
+                    task.updatedAt(),
+                    task.attempts().stream().map(AttemptSummaryResponse::from).toList()
+            );
+        }
+    }
+
+    public record AttemptSummaryResponse(
+            UUID id,
+            int attemptNumber,
+            long fencingToken,
+            UUID workerId,
+            AttemptStatus status,
+            Instant startedAt,
+            Instant finishedAt,
+            Long durationMs,
+            String errorMessage
+    ) {
+        public static AttemptSummaryResponse from(TaskAttemptView attempt) {
+            return new AttemptSummaryResponse(
+                    attempt.id(),
+                    attempt.attemptNumber(),
+                    attempt.fencingToken(),
+                    attempt.workerId(),
+                    attempt.status(),
+                    attempt.startedAt(),
+                    attempt.finishedAt(),
+                    attempt.durationMs(),
+                    attempt.errorMessage()
             );
         }
     }

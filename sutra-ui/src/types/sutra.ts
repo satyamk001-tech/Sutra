@@ -59,6 +59,20 @@ export interface WorkflowResponse {
   edges: WorkflowEdgeDto[];
 }
 
+export type AttemptStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED';
+
+export interface TaskAttemptDto {
+  id: string;
+  attemptNumber: number;
+  fencingToken: number;
+  workerId: string | null;
+  status: AttemptStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  errorMessage: string | null;
+}
+
 export interface TaskSummaryResponse {
   id: string;
   runId: string;
@@ -81,6 +95,7 @@ export interface TaskSummaryResponse {
   startedAt: string | null;
   finishedAt: string | null;
   updatedAt: string;
+  attempts?: TaskAttemptDto[];
 }
 
 export interface WorkflowRunResponse {
