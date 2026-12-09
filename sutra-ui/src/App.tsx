@@ -44,17 +44,55 @@ export const App: React.FC = () => {
   const [focusCameraSignal, setFocusCameraSignal] = useState<number>(0);
   const [autoOrbit, setAutoOrbit] = useState<boolean>(false);
   const [sceneTheme, setSceneTheme] = useState<SceneTheme>('studio');
+  const [simSpeed, setSimSpeed] = useState<0.5 | 1 | 2>(1);
 
-  // Advance Demo simulation cleanly every 1.15s while playing
+  // Advance Demo simulation cleanly according to selected playback speed
   useEffect(() => {
     if (mode !== 'demo' || !isPlaying) {
       return;
     }
+    const intervalMs = Math.round(1150 / simSpeed);
     const timer = window.setInterval(() => {
       setSimState((prev) => stepSimulation(prev));
-    }, 1150);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [mode, isPlaying]);
+  }, [mode, isPlaying, simSpeed]);
+
+  // Global keyboard shortcuts for 3D viewport & simulation controls
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === ' ') {
+        if (mode === 'demo') {
+          e.preventDefault();
+          setIsPlaying((p) => !p);
+        }
+      } else if (key === 'r') {
+        setResetCameraSignal((n) => n + 1);
+      } else if (key === 'f') {
+        setFocusCameraSignal((n) => n + 1);
+      } else if (key === 'o') {
+        setAutoOrbit((v) => !v);
+      } else if (key === 't') {
+        setSceneTheme((t) => (t === 'studio' ? 'unreal' : 'studio'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode]);
 
   const loadLiveState = useCallback(async (preferredRunId?: string) => {
     try {
@@ -257,6 +295,10 @@ export const App: React.FC = () => {
         onScenarioChange={handleScenarioChange}
         isPlaying={isPlaying}
         onTogglePlay={() => setIsPlaying((p) => !p)}
+        simSpeed={simSpeed}
+        onCycleSimSpeed={() =>
+          setSimSpeed((s) => (s === 1 ? 2 : s === 2 ? 0.5 : 1))
+        }
         workflow={currentWorkflow}
         liveWorkflows={liveWorkflows}
         liveRuns={liveRuns}

@@ -39,6 +39,8 @@ interface BentoHudProps {
   onScenarioChange: (scenario: SimulationScenarioId) => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
+  simSpeed: 0.5 | 1 | 2;
+  onCycleSimSpeed: () => void;
   workflow: WorkflowResponse;
   liveWorkflows: WorkflowResponse[];
   liveRuns: WorkflowRunResponse[];
@@ -97,6 +99,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onScenarioChange,
   isPlaying,
   onTogglePlay,
+  simSpeed,
+  onCycleSimSpeed,
   workflow,
   liveWorkflows,
   liveRuns,
@@ -613,10 +617,20 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           ))}
 
         {mode === 'demo' && (
-          <button type="button" className="pill-btn" onClick={onTogglePlay}>
-            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-            {isPlaying ? 'Pause' : 'Play'}
-          </button>
+          <>
+            <button type="button" className="pill-btn" onClick={onTogglePlay} title="Space: Play/Pause">
+              {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={onCycleSimSpeed}
+              title="Cycle Simulation Speed"
+            >
+              {simSpeed}x
+            </button>
+          </>
         )}
 
         <button type="button" className="pill-btn primary" onClick={() => void onStartRun()}>
