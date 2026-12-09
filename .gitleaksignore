@@ -1,0 +1,4 @@
+# Verified synthetic unit-test HS256 fixture constants (non-production dummy strings)
+ec376d6b5ea4f572fc42e0a57c25677b8f72fc06:sutra-api/src/test/java/com/sutra/api/web/ApiKeyAuthFilterTest.java:generic-api-key:123
+ec376d6b5ea4f572fc42e0a57c25677b8f72fc06:sutra-api/src/test/java/com/sutra/api/auth/JwtTokenServiceTest.java:generic-api-key:18
+ec376d6b5ea4f572fc42e0a57c25677b8f72fc06:sutra-api/src/test/java/com/sutra/api/auth/JwtTokenServiceTest.java:generic-api-key:19
