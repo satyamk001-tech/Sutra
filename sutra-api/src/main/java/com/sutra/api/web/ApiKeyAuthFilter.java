@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -54,6 +55,26 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             @Value("${sutra.security.rbac-enabled:false}") boolean rbacEnabled,
             @Value("${sutra.security.oidc.hmac-secret:}") String oidcHmacSecret,
             @Value("${sutra.security.oidc.issuer:}") String expectedIssuer,
+            ObjectProvider<JsonMapper> jsonMapperProvider
+    ) {
+        this(
+                enabled,
+                apiKey,
+                rbacEnabled,
+                oidcHmacSecret,
+                expectedIssuer,
+                jsonMapperProvider != null
+                        ? jsonMapperProvider.getIfAvailable(() -> JsonMapper.builder().build())
+                        : JsonMapper.builder().build()
+        );
+    }
+
+    public ApiKeyAuthFilter(
+            boolean enabled,
+            String apiKey,
+            boolean rbacEnabled,
+            String oidcHmacSecret,
+            String expectedIssuer,
             JsonMapper jsonMapper
     ) {
         this.enabled = enabled;

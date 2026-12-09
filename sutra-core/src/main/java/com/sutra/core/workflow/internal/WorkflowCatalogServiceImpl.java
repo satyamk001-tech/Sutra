@@ -12,6 +12,7 @@ import com.sutra.core.workflow.WorkflowEdgeView;
 import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepDefinition;
 import com.sutra.core.workflow.WorkflowStepView;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -43,10 +44,24 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
             WorkflowDagValidator workflowDagValidator,
             Clock clock
     ) {
-        this(workflowJpaRepository, workflowDagValidator, clock, null);
+        this(workflowJpaRepository, workflowDagValidator, clock, (WorkflowDefinitionCache) null);
     }
 
     @Autowired
+    public WorkflowCatalogServiceImpl(
+            WorkflowJpaRepository workflowJpaRepository,
+            WorkflowDagValidator workflowDagValidator,
+            Clock clock,
+            ObjectProvider<WorkflowDefinitionCache> workflowDefinitionCacheProvider
+    ) {
+        this(
+                workflowJpaRepository,
+                workflowDagValidator,
+                clock,
+                workflowDefinitionCacheProvider != null ? workflowDefinitionCacheProvider.getIfAvailable() : null
+        );
+    }
+
     public WorkflowCatalogServiceImpl(
             WorkflowJpaRepository workflowJpaRepository,
             WorkflowDagValidator workflowDagValidator,
