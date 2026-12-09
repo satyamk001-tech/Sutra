@@ -555,7 +555,205 @@ public class JdbcTaskDispatchDao {
                             cancelled_at = clock_timestamp(),
                             version = version + 1
                         WHERE id = :runId
-                          AND status = 'CANCELLING'
+                          AND status IN ('RUNNING', 'CANCELLING')
+                        """)
+                .param("runId", runId)
+                .update();
+    }
+
+    public List<ExpiredTaskCandidate> findExpiredRunningCandidates(int batchSize) {
+        return jdbcClient.sql("""
+                        SELECT id, run_id
+                        FROM tasks
+                        WHERE status = 'RUNNING'
+                          AND lease_expires_at IS NOT NULL
+                          AND lease_expires_at < clock_timestamp()
+                        ORDER BY lease_expires_at ASC
+                        LIMIT :batchSize
+                        """)
+                .param("batchSize", batchSize)
+                .query((rs, rowNum) -> new ExpiredTaskCandidate(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("run_id", UUID.class)
+                ))
+                .list();
+    }
+
+    public Optional<FencedTaskSnapshot> lockExpiredRunningTask(UUID taskId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               run_id,
+                               step_key,
+                               attempt_count,
+                               max_attempts,
+                               backoff_strategy,
+                               backoff_seconds,
+                               backoff_multiplier,
+                               started_at,
+                               clock_timestamp() AS finished_at,
+                               fencing_token
+                        FROM tasks
+                        WHERE id = :taskId
+                          AND status = 'RUNNING'
+                          AND lease_expires_at IS NOT NULL
+                          AND lease_expires_at < clock_timestamp()
+                        FOR UPDATE
+                        """)
+                .param("taskId", taskId)
+                .query((rs, rowNum) -> new FencedTaskSnapshot(
+                        rs.getObject("id", UUID.class),
+                                rs.getObject("run_id", UUID.class),
+                                rs.getString("step_key"),
+                                rs.getInt("attempt_count"),
+                                rs.getInt("max_attempts"),
+                                BackoffStrategy.valueOf(rs.getString("backoff_strategy")),
+                                rs.getInt("backoff_seconds"),
+                                rs.getDouble("backoff_multiplier"),
+                                rs.getTimestamp("started_at") != null ? rs.getTimestamp("started_at").toInstant() : null,
+                                rs.getTimestamp("finished_at").toInstant(),
+                                rs.getLong("fencing_token")
+                ))
+                .optional();
+    }
+
+    public void markAttemptTimedOut(UUID taskId, long fencingToken, Instant finishedAt, Long durationMs) {
+        jdbcClient.sql("""
+                        UPDATE task_attempts
+                        SET status = 'TIMED_OUT',
+                            finished_at = :finishedAt,
+                            duration_ms = :durationMs,
+                            error_message = 'Worker lease expired'
+                        WHERE task_id = :taskId
+                          AND fencing_token = :fencingToken
+                          AND status = 'RUNNING'
+                        """)
+                .param("finishedAt", Timestamp.from(finishedAt), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("durationMs", durationMs, Types.BIGINT)
+                .param("taskId", taskId)
+                .param("fencingToken", fencingToken)
+                .update();
+    }
+
+    public Optional<UUID> findRunIdByTaskId(UUID taskId) {
+        return jdbcClient.sql("""
+                        SELECT run_id
+                        FROM tasks
+                        WHERE id = :taskId
+                        """)
+                .param("taskId", taskId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    public List<LockedChildTask> lockAllTasksForRunInOrder(UUID runId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               step_key,
+                               task_type,
+                               status,
+                               input_payload::text AS input_payload_text,
+                               remaining_dependencies
+                        FROM tasks
+                        WHERE run_id = :runId
+                        ORDER BY id ASC
+                        FOR UPDATE
+                        """)
+                .param("runId", runId)
+                .query((rs, rowNum) -> new LockedChildTask(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("step_key"),
+                        rs.getString("task_type"),
+                        TaskStatus.valueOf(rs.getString("status")),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getInt("remaining_dependencies")
+                ))
+                .list();
+    }
+
+    public List<TaskDependencyEdge> findDependenciesForRun(UUID runId) {
+        return jdbcClient.sql("""
+                        SELECT parent_task_id, child_task_id
+                        FROM task_dependencies
+                        WHERE run_id = :runId
+                        """)
+                .param("runId", runId)
+                .query((rs, rowNum) -> new TaskDependencyEdge(
+                        rs.getObject("parent_task_id", UUID.class),
+                        rs.getObject("child_task_id", UUID.class)
+                ))
+                .list();
+    }
+
+    public void resetFailedTaskForManualRetry(UUID taskId) {
+        jdbcClient.sql("""
+                        UPDATE tasks
+                        SET status = 'READY',
+                            max_attempts = GREATEST(max_attempts, attempt_count + 1),
+                            claimed_by_worker_id = NULL,
+                            lease_expires_at = NULL,
+                            last_error = NULL,
+                            finished_at = NULL,
+                            next_attempt_at = clock_timestamp(),
+                            updated_at = clock_timestamp()
+                        WHERE id = :taskId
+                        """)
+                .param("taskId", taskId)
+                .update();
+    }
+
+    public void revertTasksToPending(List<UUID> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return;
+        }
+        jdbcClient.sql("""
+                        UPDATE tasks
+                        SET status = 'PENDING',
+                            last_error = NULL,
+                            finished_at = NULL,
+                            updated_at = clock_timestamp()
+                        WHERE id = ANY(:taskIds)
+                        """)
+                .param("taskIds", uuidArrayParam(taskIds))
+                .update();
+    }
+
+    public void reopenFailedRun(UUID runId) {
+        jdbcClient.sql("""
+                        UPDATE workflow_runs
+                        SET status = 'RUNNING',
+                            completed_at = NULL,
+                            failure_reason = NULL,
+                            version = version + 1
+                        WHERE id = :runId
+                          AND status = 'FAILED'
+                        """)
+                .param("runId", runId)
+                .update();
+    }
+
+    public void cancelUnclaimedTasks(List<UUID> taskIds) {
+        if (taskIds == null || taskIds.isEmpty()) {
+            return;
+        }
+        jdbcClient.sql("""
+                        UPDATE tasks
+                        SET status = 'CANCELLED',
+                            next_attempt_at = NULL,
+                            finished_at = clock_timestamp(),
+                            updated_at = clock_timestamp()
+                        WHERE id = ANY(:taskIds)
+                        """)
+                .param("taskIds", uuidArrayParam(taskIds))
+                .update();
+    }
+
+    public void markRunCancelling(UUID runId) {
+        jdbcClient.sql("""
+                        UPDATE workflow_runs
+                        SET status = 'CANCELLING',
+                            version = version + 1
+                        WHERE id = :runId
+                          AND status = 'RUNNING'
                         """)
                 .param("runId", runId)
                 .update();
@@ -572,7 +770,8 @@ public class JdbcTaskDispatchDao {
                 rs.getInt("backoff_seconds"),
                 rs.getDouble("backoff_multiplier"),
                 rs.getTimestamp("started_at") != null ? rs.getTimestamp("started_at").toInstant() : null,
-                rs.getTimestamp("finished_at").toInstant()
+                rs.getTimestamp("finished_at").toInstant(),
+                0L
         );
     }
 
@@ -601,6 +800,12 @@ public class JdbcTaskDispatchDao {
     public record RenewedLeaseRow(UUID runId, Instant leaseExpiresAt) {
     }
 
+    public record ExpiredTaskCandidate(UUID taskId, UUID runId) {
+    }
+
+    public record TaskDependencyEdge(UUID parentTaskId, UUID childTaskId) {
+    }
+
     public record FencedTaskSnapshot(
             UUID taskId,
             UUID runId,
@@ -611,8 +816,24 @@ public class JdbcTaskDispatchDao {
             int backoffSeconds,
             double backoffMultiplier,
             Instant startedAt,
-            Instant finishedAt
+            Instant finishedAt,
+            long fencingToken
     ) {
+        public FencedTaskSnapshot(
+                UUID taskId,
+                UUID runId,
+                String stepKey,
+                int attemptCount,
+                int maxAttempts,
+                BackoffStrategy backoffStrategy,
+                int backoffSeconds,
+                double backoffMultiplier,
+                Instant startedAt,
+                Instant finishedAt
+        ) {
+            this(taskId, runId, stepKey, attemptCount, maxAttempts, backoffStrategy,
+                    backoffSeconds, backoffMultiplier, startedAt, finishedAt, 0L);
+        }
     }
 
     public record LockedChildTask(

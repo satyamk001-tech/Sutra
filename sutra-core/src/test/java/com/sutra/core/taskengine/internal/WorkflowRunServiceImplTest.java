@@ -7,6 +7,8 @@ import com.sutra.contracts.model.TaskStatus;
 import com.sutra.contracts.model.WorkflowStatus;
 import com.sutra.core.eventsaudit.ExecutionEventRecorder;
 import com.sutra.core.eventsaudit.RecordExecutionEventCommand;
+import com.sutra.core.taskengine.InvalidRunStateException;
+import com.sutra.core.taskengine.InvalidTaskStateException;
 import com.sutra.core.taskengine.StartWorkflowRunCommand;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
 import com.sutra.core.taskengine.TaskView;
@@ -79,6 +81,9 @@ class WorkflowRunServiceImplTest {
     private JdbcWorkflowRunDao jdbcWorkflowRunDao;
 
     @Mock
+    private JdbcTaskDispatchDao jdbcTaskDispatchDao;
+
+    @Mock
     private ExecutionEventRecorder executionEventRecorder;
 
     private JsonMapper jsonMapper;
@@ -90,6 +95,7 @@ class WorkflowRunServiceImplTest {
         service = new WorkflowRunServiceImpl(
                 workflowCatalogService,
                 jdbcWorkflowRunDao,
+                jdbcTaskDispatchDao,
                 executionEventRecorder,
                 new TransactionTemplate(NO_OP_TX_MANAGER),
                 jsonMapper,
@@ -275,6 +281,93 @@ class WorkflowRunServiceImplTest {
 
         assertThatThrownBy(() -> service.getRun(missingRunId))
                 .isInstanceOf(WorkflowRunNotFoundException.class);
+    }
+
+    @Test
+    void manualRetryResetsFailedTaskRevertsEligibleDescendantsAndReopensFailedRun() {
+        UUID runId = UUID.randomUUID();
+        UUID failedTaskId = UUID.randomUUID();
+        UUID okSiblingId = UUID.randomUUID();
+        UUID downstreamId = UUID.randomUUID();
+
+        when(jdbcTaskDispatchDao.findRunIdByTaskId(failedTaskId)).thenReturn(Optional.of(runId));
+        when(jdbcTaskDispatchDao.lockRunForUpdate(runId)).thenReturn(RunStatus.FAILED);
+        when(jdbcTaskDispatchDao.lockAllTasksForRunInOrder(runId)).thenReturn(List.of(
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        failedTaskId, "reserve-inventory", "inventory.reserve",
+                        TaskStatus.FAILED, jsonMapper.createObjectNode(), 0),
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        okSiblingId, "fraud-check", "fraud.check",
+                        TaskStatus.SUCCEEDED, jsonMapper.createObjectNode(), 0),
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        downstreamId, "arrange-shipment", "shipping.arrange",
+                        TaskStatus.UPSTREAM_FAILED, jsonMapper.createObjectNode(), 1)
+        ));
+        when(jdbcTaskDispatchDao.findDependenciesForRun(runId)).thenReturn(List.of(
+                new JdbcTaskDispatchDao.TaskDependencyEdge(failedTaskId, downstreamId),
+                new JdbcTaskDispatchDao.TaskDependencyEdge(okSiblingId, downstreamId)
+        ));
+        TaskView resetView = new TaskView(
+                failedTaskId, runId, UUID.randomUUID(), "reserve-inventory", "inventory.reserve",
+                TaskStatus.READY, jsonMapper.createObjectNode(), null, 3, RetryPolicy.defaults(),
+                0, 3L, null, null, null, FIXED_NOW, null, FIXED_NOW, null, null, FIXED_NOW
+        );
+        when(jdbcWorkflowRunDao.findTaskById(failedTaskId)).thenReturn(Optional.of(resetView));
+
+        TaskView result = service.manualRetryTask(failedTaskId);
+
+        assertThat(result.status()).isEqualTo(TaskStatus.READY);
+        verify(jdbcTaskDispatchDao).resetFailedTaskForManualRetry(failedTaskId);
+        verify(jdbcTaskDispatchDao).revertTasksToPending(List.of(downstreamId));
+        verify(jdbcTaskDispatchDao).reopenFailedRun(runId);
+    }
+
+    @Test
+    void manualRetryRejectsNonFailedTask() {
+        UUID runId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+
+        when(jdbcTaskDispatchDao.findRunIdByTaskId(taskId)).thenReturn(Optional.of(runId));
+        when(jdbcTaskDispatchDao.lockRunForUpdate(runId)).thenReturn(RunStatus.RUNNING);
+        when(jdbcTaskDispatchDao.lockAllTasksForRunInOrder(runId)).thenReturn(List.of(
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        taskId, "step-1", "task.one", TaskStatus.SUCCEEDED, jsonMapper.createObjectNode(), 0)
+        ));
+
+        assertThatThrownBy(() -> service.manualRetryTask(taskId))
+                .isInstanceOf(InvalidTaskStateException.class);
+    }
+
+    @Test
+    void cancelRunTransitionsToCancellingWhenRunningTasksExistAndCancelledOtherwise() {
+        UUID runWithRunning = UUID.randomUUID();
+        UUID pendingId = UUID.randomUUID();
+        UUID runningId = UUID.randomUUID();
+
+        when(jdbcTaskDispatchDao.findRunStatus(runWithRunning)).thenReturn(Optional.of(RunStatus.RUNNING));
+        when(jdbcTaskDispatchDao.lockRunForUpdate(runWithRunning)).thenReturn(RunStatus.RUNNING);
+        when(jdbcTaskDispatchDao.lockAllTasksForRunInOrder(runWithRunning)).thenReturn(List.of(
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        pendingId, "step-2", "task.two", TaskStatus.PENDING, jsonMapper.createObjectNode(), 1),
+                new JdbcTaskDispatchDao.LockedChildTask(
+                        runningId, "step-1", "task.one", TaskStatus.RUNNING, jsonMapper.createObjectNode(), 0)
+        ));
+        WorkflowRunView cancellingView = new WorkflowRunView(
+                runWithRunning, UUID.randomUUID(), RunStatus.CANCELLING, "API", null,
+                jsonMapper.createObjectNode(), null, null, 1L, FIXED_NOW, FIXED_NOW, null, null, List.of()
+        );
+        when(jdbcWorkflowRunDao.findRunById(runWithRunning)).thenReturn(Optional.of(cancellingView));
+
+        WorkflowRunView cancelling = service.cancelRun(runWithRunning);
+        assertThat(cancelling.status()).isEqualTo(RunStatus.CANCELLING);
+        verify(jdbcTaskDispatchDao).cancelUnclaimedTasks(List.of(pendingId));
+        verify(jdbcTaskDispatchDao).markRunCancelling(runWithRunning);
+
+        UUID terminalRunId = UUID.randomUUID();
+        when(jdbcTaskDispatchDao.findRunStatus(terminalRunId)).thenReturn(Optional.of(RunStatus.COMPLETED));
+        when(jdbcTaskDispatchDao.lockRunForUpdate(terminalRunId)).thenReturn(RunStatus.COMPLETED);
+        assertThatThrownBy(() -> service.cancelRun(terminalRunId))
+                .isInstanceOf(InvalidRunStateException.class);
     }
 
     private WorkflowDefinitionView singleStepWorkflow(UUID workflowId, WorkflowStatus status) {

@@ -22,4 +22,16 @@ public interface WorkflowRunService {
      * Retrieves all materialized tasks belonging to the specified workflow run.
      */
     List<TaskView> listTasksForRun(UUID runId);
+
+    /**
+     * Resets a terminal {@code FAILED} task to {@code READY}, reverts eligible {@code UPSTREAM_FAILED}
+     * descendants to {@code PENDING}, and reopens a {@code FAILED} run to {@code RUNNING}.
+     */
+    TaskView manualRetryTask(UUID taskId);
+
+    /**
+     * Cooperatively cancels an active workflow run, immediately cancelling unclaimed tasks and signalling
+     * running tasks to abort on heartbeat renewal.
+     */
+    WorkflowRunView cancelRun(UUID runId);
 }

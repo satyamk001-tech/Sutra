@@ -247,6 +247,41 @@ public class JdbcWorkflowRunDao {
                 .optional();
     }
 
+    public Optional<TaskView> findTaskById(UUID taskId) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               run_id,
+                               step_id,
+                               step_key,
+                               task_type,
+                               status,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               attempt_count,
+                               max_attempts,
+                               backoff_strategy,
+                               backoff_seconds,
+                               backoff_multiplier,
+                               timeout_seconds,
+                               remaining_dependencies,
+                               fencing_token,
+                               claimed_by_worker_id,
+                               lease_expires_at,
+                               last_heartbeat_at,
+                               next_attempt_at,
+                               last_error,
+                               created_at,
+                               started_at,
+                               finished_at,
+                               updated_at
+                        FROM tasks
+                        WHERE id = :taskId
+                        """)
+                .param("taskId", taskId)
+                .query((rs, rowNum) -> mapTaskRow(rs))
+                .optional();
+    }
+
     public List<TaskView> findTasksByRunId(UUID runId) {
         return jdbcClient.sql("""
                         SELECT id,
@@ -279,38 +314,42 @@ public class JdbcWorkflowRunDao {
                         ORDER BY created_at ASC, step_key ASC
                         """)
                 .param("runId", runId)
-                .query((rs, rowNum) -> new TaskView(
-                        rs.getObject("id", UUID.class),
-                        rs.getObject("run_id", UUID.class),
-                        rs.getObject("step_id", UUID.class),
-                        rs.getString("step_key"),
-                        rs.getString("task_type"),
-                        TaskStatus.valueOf(rs.getString("status")),
-                        jsonbCodec.readTree(rs.getString("input_payload_text")),
-                        rs.getString("output_payload_text") != null
-                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
-                                : null,
-                        rs.getInt("attempt_count"),
-                        new RetryPolicy(
-                                rs.getInt("max_attempts"),
-                                BackoffStrategy.valueOf(rs.getString("backoff_strategy")),
-                                rs.getInt("backoff_seconds"),
-                                rs.getDouble("backoff_multiplier"),
-                                rs.getInt("timeout_seconds")
-                        ),
-                        rs.getInt("remaining_dependencies"),
-                        rs.getLong("fencing_token"),
-                        rs.getObject("claimed_by_worker_id", UUID.class),
-                        toInstant(rs.getTimestamp("lease_expires_at")),
-                        toInstant(rs.getTimestamp("last_heartbeat_at")),
-                        toInstant(rs.getTimestamp("next_attempt_at")),
-                        rs.getString("last_error"),
-                        toInstant(rs.getTimestamp("created_at")),
-                        toInstant(rs.getTimestamp("started_at")),
-                        toInstant(rs.getTimestamp("finished_at")),
-                        toInstant(rs.getTimestamp("updated_at"))
-                ))
+                .query((rs, rowNum) -> mapTaskRow(rs))
                 .list();
+    }
+
+    private TaskView mapTaskRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new TaskView(
+                rs.getObject("id", UUID.class),
+                rs.getObject("run_id", UUID.class),
+                rs.getObject("step_id", UUID.class),
+                rs.getString("step_key"),
+                rs.getString("task_type"),
+                TaskStatus.valueOf(rs.getString("status")),
+                jsonbCodec.readTree(rs.getString("input_payload_text")),
+                rs.getString("output_payload_text") != null
+                        ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                        : null,
+                rs.getInt("attempt_count"),
+                new RetryPolicy(
+                        rs.getInt("max_attempts"),
+                        BackoffStrategy.valueOf(rs.getString("backoff_strategy")),
+                        rs.getInt("backoff_seconds"),
+                        rs.getDouble("backoff_multiplier"),
+                        rs.getInt("timeout_seconds")
+                ),
+                rs.getInt("remaining_dependencies"),
+                rs.getLong("fencing_token"),
+                rs.getObject("claimed_by_worker_id", UUID.class),
+                toInstant(rs.getTimestamp("lease_expires_at")),
+                toInstant(rs.getTimestamp("last_heartbeat_at")),
+                toInstant(rs.getTimestamp("next_attempt_at")),
+                rs.getString("last_error"),
+                toInstant(rs.getTimestamp("created_at")),
+                toInstant(rs.getTimestamp("started_at")),
+                toInstant(rs.getTimestamp("finished_at")),
+                toInstant(rs.getTimestamp("updated_at"))
+        );
     }
 
     private WorkflowRunView mapRunRow(

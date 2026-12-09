@@ -3,7 +3,6 @@ package com.sutra.core.taskengine.internal;
 import com.sutra.contracts.dto.ClaimedTask;
 import com.sutra.contracts.dto.HeartbeatResult;
 import com.sutra.contracts.model.AggregateType;
-import com.sutra.contracts.model.BackoffStrategy;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.contracts.model.TaskStatus;
 import com.sutra.contracts.spi.StaleLeaseException;
@@ -11,14 +10,12 @@ import com.sutra.core.common.JsonbCodec;
 import com.sutra.core.eventsaudit.ExecutionEventRecorder;
 import com.sutra.core.eventsaudit.RecordExecutionEventCommand;
 import com.sutra.core.taskengine.TaskDispatchService;
-import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,17 +26,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.Supplier;
 
 /**
  * Coordinates atomic task claiming, fenced lease renewal, completion fan-in, and retry/failure handling.
  */
 @Service
 public class TaskDispatchServiceImpl implements TaskDispatchService {
-
-    private static final int MAX_DEADLOCK_RETRIES = 3;
-    private static final long MAX_RETRY_BACKOFF_MS = Duration.ofHours(24).toMillis();
 
     private final JdbcTaskDispatchDao dao;
     private final ExecutionEventRecorder executionEventRecorder;
@@ -148,7 +140,7 @@ public class TaskDispatchServiceImpl implements TaskDispatchService {
         Objects.requireNonNull(workerId, "workerId must not be null");
         JsonNode outputPayload = jsonbCodec.readTree(outputPayloadJson);
 
-        executeWithDeadlockRetry(() -> transactionTemplate.executeWithoutResult(status -> {
+        TaskFailureTransitionSupport.executeWithDeadlockRetry(() -> transactionTemplate.executeWithoutResult(status -> {
             JdbcTaskDispatchDao.FencedTaskSnapshot completed = dao
                     .markTaskSucceededIfFenced(taskId, workerId, fencingToken, outputPayload)
                     .orElseThrow(() -> new StaleLeaseException(taskId, fencingToken));
@@ -234,7 +226,7 @@ public class TaskDispatchServiceImpl implements TaskDispatchService {
                 ? "Task execution failed"
                 : errorMessage;
 
-        executeWithDeadlockRetry(() -> transactionTemplate.executeWithoutResult(status -> {
+        TaskFailureTransitionSupport.executeWithDeadlockRetry(() -> transactionTemplate.executeWithoutResult(status -> {
             JdbcTaskDispatchDao.FencedTaskSnapshot snapshot = dao
                     .lockFencedRunningTask(taskId, workerId, fencingToken)
                     .orElseThrow(() -> new StaleLeaseException(taskId, fencingToken));
@@ -255,113 +247,17 @@ public class TaskDispatchServiceImpl implements TaskDispatchService {
 
             Instant eventTime = clock.instant();
             List<RecordExecutionEventCommand> events = new ArrayList<>();
-
-            boolean canRetry = retryable
-                    && snapshot.attemptCount() < snapshot.maxAttempts()
-                    && runStatus == RunStatus.RUNNING;
-
-            if (canRetry) {
-                long delayMs = computeRetryDelayMillis(
-                        snapshot.backoffStrategy(),
-                        snapshot.backoffSeconds(),
-                        snapshot.backoffMultiplier(),
-                        snapshot.attemptCount()
-                );
-                dao.scheduleTaskRetry(taskId, delayMs, normalizedError);
-
-                Map<String, Object> retryPayload = new LinkedHashMap<>();
-                retryPayload.put("stepKey", snapshot.stepKey());
-                retryPayload.put("attemptNumber", snapshot.attemptCount());
-                retryPayload.put("maxAttempts", snapshot.maxAttempts());
-                retryPayload.put("retryDelayMs", delayMs);
-                retryPayload.put("error", normalizedError);
-
-                events.add(RecordExecutionEventCommand.recorded(
-                        AggregateType.TASK,
-                        taskId,
-                        snapshot.runId(),
-                        taskId,
-                        "TASK_RETRY_SCHEDULED",
-                        retryPayload,
-                        eventTime
-                ));
-            } else {
-                dao.markTaskTerminalFailed(taskId, normalizedError);
-
-                Map<String, Object> failedPayload = new LinkedHashMap<>();
-                failedPayload.put("stepKey", snapshot.stepKey());
-                failedPayload.put("attemptNumber", snapshot.attemptCount());
-                failedPayload.put("maxAttempts", snapshot.maxAttempts());
-                failedPayload.put("retryable", retryable);
-                failedPayload.put("error", normalizedError);
-
-                events.add(RecordExecutionEventCommand.recorded(
-                        AggregateType.TASK,
-                        taskId,
-                        snapshot.runId(),
-                        taskId,
-                        "TASK_FAILED",
-                        failedPayload,
-                        eventTime
-                ));
-
-                List<JdbcTaskDispatchDao.LockedChildTask> downstream =
-                        dao.lockEligibleDownstreamTasksForUpstreamFailure(taskId);
-                if (!downstream.isEmpty()) {
-                    List<UUID> downstreamIds = downstream.stream().map(JdbcTaskDispatchDao.LockedChildTask::id).toList();
-                    String cascadeReason = "Upstream task '" + snapshot.stepKey() + "' failed: " + normalizedError;
-                    dao.markTasksUpstreamFailed(downstreamIds, cascadeReason);
-
-                    for (JdbcTaskDispatchDao.LockedChildTask descendant : downstream) {
-                        Map<String, Object> upstreamFailedPayload = new LinkedHashMap<>();
-                        upstreamFailedPayload.put("stepKey", descendant.stepKey());
-                        upstreamFailedPayload.put("failedParentTaskId", taskId.toString());
-                        upstreamFailedPayload.put("failedParentStepKey", snapshot.stepKey());
-
-                        events.add(RecordExecutionEventCommand.recorded(
-                                AggregateType.TASK,
-                                descendant.id(),
-                                snapshot.runId(),
-                                descendant.id(),
-                                "TASK_UPSTREAM_FAILED",
-                                upstreamFailedPayload,
-                                eventTime
-                        ));
-                    }
-                }
-
-                long activeRemaining = dao.countActiveTasks(snapshot.runId());
-                if (activeRemaining == 0L) {
-                    if (runStatus == RunStatus.CANCELLING) {
-                        dao.markRunCancelled(snapshot.runId());
-                        events.add(RecordExecutionEventCommand.recorded(
-                                AggregateType.RUN,
-                                snapshot.runId(),
-                                snapshot.runId(),
-                                null,
-                                "RUN_CANCELLED",
-                                Map.of("reason", "Run cancelled while draining task failure"),
-                                eventTime
-                        ));
-                    } else if (runStatus == RunStatus.RUNNING) {
-                        String failureReason = "Task '" + snapshot.stepKey() + "' failed: " + normalizedError;
-                        dao.markRunFailed(snapshot.runId(), failureReason);
-                        events.add(RecordExecutionEventCommand.recorded(
-                                AggregateType.RUN,
-                                snapshot.runId(),
-                                snapshot.runId(),
-                                null,
-                                "RUN_FAILED",
-                                Map.of(
-                                        "failedTaskId", taskId.toString(),
-                                        "failedStepKey", snapshot.stepKey(),
-                                        "failureReason", failureReason
-                                ),
-                                eventTime
-                        ));
-                    }
-                }
-            }
+            TaskFailureTransitionSupport.transitionFailedOrExpiredTask(
+                    dao,
+                    snapshot,
+                    runStatus,
+                    normalizedError,
+                    retryable,
+                    "TASK_RETRY_SCHEDULED",
+                    "TASK_FAILED",
+                    eventTime,
+                    events
+            );
 
             executionEventRecorder.recordEvents(events);
         }));
@@ -430,56 +326,5 @@ public class TaskDispatchServiceImpl implements TaskDispatchService {
         parentOutputs.forEach((stepKey, output) ->
                 upstreamNode.set(stepKey, output != null ? output.deepCopy() : jsonMapper.createObjectNode()));
         return root;
-    }
-
-    static long computeRetryDelayMillis(
-            BackoffStrategy strategy,
-            int backoffSeconds,
-            double backoffMultiplier,
-            int attemptCount
-    ) {
-        double baseMillis = backoffSeconds * 1000.0;
-        double rawMillis = switch (strategy) {
-            case FIXED -> baseMillis;
-            case EXPONENTIAL -> baseMillis * Math.pow(backoffMultiplier, Math.max(0, attemptCount - 1));
-        };
-        double cappedMillis = Math.min(rawMillis, (double) MAX_RETRY_BACKOFF_MS);
-        double maxJitter = Math.min(cappedMillis * 0.1, MAX_RETRY_BACKOFF_MS - cappedMillis);
-        double jitter = maxJitter > 0.0 ? ThreadLocalRandom.current().nextDouble(0.0, maxJitter) : 0.0;
-        return Math.max(0L, Math.round(cappedMillis + jitter));
-    }
-
-    private static void executeWithDeadlockRetry(Runnable action) {
-        executeWithDeadlockRetry(() -> {
-            action.run();
-            return null;
-        });
-    }
-
-    private static <T> T executeWithDeadlockRetry(Supplier<T> action) {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return action.get();
-            } catch (RuntimeException ex) {
-                if (attempt < MAX_DEADLOCK_RETRIES && isDeadlock(ex)) {
-                    continue;
-                }
-                throw ex;
-            }
-        }
-    }
-
-    private static boolean isDeadlock(Throwable throwable) {
-        if (throwable instanceof PessimisticLockingFailureException) {
-            return true;
-        }
-        Throwable cursor = throwable;
-        while (cursor != null) {
-            if (cursor instanceof SQLException sqlEx && "40P01".equals(sqlEx.getSQLState())) {
-                return true;
-            }
-            cursor = cursor.getCause();
-        }
-        return false;
     }
 }

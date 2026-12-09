@@ -6,8 +6,11 @@ import com.sutra.contracts.model.TaskStatus;
 import com.sutra.contracts.model.WorkflowStatus;
 import com.sutra.core.eventsaudit.ExecutionEventRecorder;
 import com.sutra.core.eventsaudit.RecordExecutionEventCommand;
+import com.sutra.core.taskengine.InvalidRunStateException;
+import com.sutra.core.taskengine.InvalidTaskStateException;
 import com.sutra.core.taskengine.StartWorkflowRunCommand;
 import com.sutra.core.taskengine.StartWorkflowRunResult;
+import com.sutra.core.taskengine.TaskNotFoundException;
 import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
@@ -27,23 +30,28 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Orchestrates transactional workflow run materialization and idempotent run replay.
+ * Orchestrates transactional workflow run materialization, idempotent replay, manual retries, and cancellation.
  */
 @Service
 public class WorkflowRunServiceImpl implements WorkflowRunService {
 
     private final WorkflowCatalogService workflowCatalogService;
     private final JdbcWorkflowRunDao jdbcWorkflowRunDao;
+    private final JdbcTaskDispatchDao jdbcTaskDispatchDao;
     private final ExecutionEventRecorder executionEventRecorder;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
@@ -52,6 +60,7 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
     public WorkflowRunServiceImpl(
             WorkflowCatalogService workflowCatalogService,
             JdbcWorkflowRunDao jdbcWorkflowRunDao,
+            JdbcTaskDispatchDao jdbcTaskDispatchDao,
             ExecutionEventRecorder executionEventRecorder,
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper,
@@ -61,6 +70,8 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
                 workflowCatalogService, "workflowCatalogService must not be null");
         this.jdbcWorkflowRunDao = Objects.requireNonNull(
                 jdbcWorkflowRunDao, "jdbcWorkflowRunDao must not be null");
+        this.jdbcTaskDispatchDao = Objects.requireNonNull(
+                jdbcTaskDispatchDao, "jdbcTaskDispatchDao must not be null");
         this.executionEventRecorder = Objects.requireNonNull(
                 executionEventRecorder, "executionEventRecorder must not be null");
         this.transactionTemplate = Objects.requireNonNull(
@@ -119,6 +130,231 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
             throw new WorkflowRunNotFoundException(runId);
         }
         return jdbcWorkflowRunDao.findTasksByRunId(runId);
+    }
+
+    @Override
+    public TaskView manualRetryTask(UUID taskId) {
+        Objects.requireNonNull(taskId, "taskId must not be null");
+        UUID runId = jdbcTaskDispatchDao.findRunIdByTaskId(taskId)
+                .orElseThrow(() -> new TaskNotFoundException(taskId));
+
+        return TaskFailureTransitionSupport.executeWithDeadlockRetry(
+                () -> transactionTemplate.execute(status -> manualRetryInTransaction(runId, taskId)));
+    }
+
+    @Override
+    public WorkflowRunView cancelRun(UUID runId) {
+        Objects.requireNonNull(runId, "runId must not be null");
+        if (jdbcTaskDispatchDao.findRunStatus(runId).isEmpty()) {
+            throw new WorkflowRunNotFoundException(runId);
+        }
+
+        return TaskFailureTransitionSupport.executeWithDeadlockRetry(
+                () -> transactionTemplate.execute(status -> cancelRunInTransaction(runId)));
+    }
+
+    private TaskView manualRetryInTransaction(UUID runId, UUID taskId) {
+        RunStatus runStatus = jdbcTaskDispatchDao.lockRunForUpdate(runId);
+        if (runStatus == RunStatus.CANCELLING || runStatus == RunStatus.CANCELLED || runStatus == RunStatus.COMPLETED) {
+            throw new InvalidRunStateException(
+                    runId,
+                    runStatus,
+                    "Cannot manually retry task while run is in status " + runStatus
+            );
+        }
+
+        List<JdbcTaskDispatchDao.LockedChildTask> lockedTasks = jdbcTaskDispatchDao.lockAllTasksForRunInOrder(runId);
+        Map<UUID, JdbcTaskDispatchDao.LockedChildTask> tasksById = new LinkedHashMap<>();
+        Map<UUID, TaskStatus> effectiveStatuses = new LinkedHashMap<>();
+        for (JdbcTaskDispatchDao.LockedChildTask task : lockedTasks) {
+            tasksById.put(task.id(), task);
+            effectiveStatuses.put(task.id(), task.status());
+        }
+
+        JdbcTaskDispatchDao.LockedChildTask target = tasksById.get(taskId);
+        if (target == null) {
+            throw new TaskNotFoundException(taskId);
+        }
+        if (target.status() != TaskStatus.FAILED) {
+            throw new InvalidTaskStateException(
+                    taskId,
+                    target.status(),
+                    "Only terminal FAILED tasks can be manually retried, current status: " + target.status()
+            );
+        }
+
+        jdbcTaskDispatchDao.resetFailedTaskForManualRetry(taskId);
+        effectiveStatuses.put(taskId, TaskStatus.READY);
+
+        List<JdbcTaskDispatchDao.TaskDependencyEdge> edges = jdbcTaskDispatchDao.findDependenciesForRun(runId);
+        List<UUID> revertedDescendants = computeRevertibleDescendants(taskId, edges, effectiveStatuses);
+        if (!revertedDescendants.isEmpty()) {
+            jdbcTaskDispatchDao.revertTasksToPending(revertedDescendants);
+        }
+
+        Instant eventTime = clock.instant();
+        List<RecordExecutionEventCommand> events = new ArrayList<>();
+        if (runStatus == RunStatus.FAILED) {
+            jdbcTaskDispatchDao.reopenFailedRun(runId);
+            events.add(RecordExecutionEventCommand.recorded(
+                    AggregateType.RUN,
+                    runId,
+                    runId,
+                    null,
+                    "RUN_REOPENED",
+                    Map.of("reopenedByTaskId", taskId.toString()),
+                    eventTime
+            ));
+        }
+
+        events.add(RecordExecutionEventCommand.recorded(
+                AggregateType.TASK,
+                taskId,
+                runId,
+                taskId,
+                "TASK_MANUAL_RETRY",
+                Map.of("stepKey", target.stepKey(), "revertedDescendants", revertedDescendants.size()),
+                eventTime
+        ));
+
+        for (UUID descendantId : revertedDescendants) {
+            JdbcTaskDispatchDao.LockedChildTask descendant = tasksById.get(descendantId);
+            events.add(RecordExecutionEventCommand.recorded(
+                    AggregateType.TASK,
+                    descendantId,
+                    runId,
+                    descendantId,
+                    "TASK_REVERTED_TO_PENDING",
+                    Map.of("stepKey", descendant.stepKey(), "retriedAncestorTaskId", taskId.toString()),
+                    eventTime
+            ));
+        }
+        executionEventRecorder.recordEvents(events);
+
+        return jdbcWorkflowRunDao.findTaskById(taskId)
+                .orElseThrow(() -> new TaskNotFoundException(taskId));
+    }
+
+    private WorkflowRunView cancelRunInTransaction(UUID runId) {
+        RunStatus runStatus = jdbcTaskDispatchDao.lockRunForUpdate(runId);
+        if (runStatus == RunStatus.COMPLETED || runStatus == RunStatus.FAILED) {
+            throw new InvalidRunStateException(
+                    runId,
+                    runStatus,
+                    "Cannot cancel workflow run in terminal status " + runStatus
+            );
+        }
+        if (runStatus == RunStatus.CANCELLING || runStatus == RunStatus.CANCELLED) {
+            return jdbcWorkflowRunDao.findRunById(runId)
+                    .orElseThrow(() -> new WorkflowRunNotFoundException(runId));
+        }
+
+        List<JdbcTaskDispatchDao.LockedChildTask> lockedTasks = jdbcTaskDispatchDao.lockAllTasksForRunInOrder(runId);
+        List<UUID> unclaimedTaskIds = new ArrayList<>();
+        long runningCount = 0L;
+        Instant eventTime = clock.instant();
+        List<RecordExecutionEventCommand> events = new ArrayList<>();
+
+        for (JdbcTaskDispatchDao.LockedChildTask task : lockedTasks) {
+            if (task.status() == TaskStatus.PENDING
+                    || task.status() == TaskStatus.READY
+                    || task.status() == TaskStatus.RETRY_SCHEDULED) {
+                unclaimedTaskIds.add(task.id());
+                events.add(RecordExecutionEventCommand.recorded(
+                        AggregateType.TASK,
+                        task.id(),
+                        runId,
+                        task.id(),
+                        "TASK_CANCELLED",
+                        Map.of("stepKey", task.stepKey(), "previousStatus", task.status().name()),
+                        eventTime
+                ));
+            } else if (task.status() == TaskStatus.RUNNING) {
+                runningCount++;
+            }
+        }
+
+        if (!unclaimedTaskIds.isEmpty()) {
+            jdbcTaskDispatchDao.cancelUnclaimedTasks(unclaimedTaskIds);
+        }
+
+        if (runningCount > 0L) {
+            jdbcTaskDispatchDao.markRunCancelling(runId);
+            events.add(RecordExecutionEventCommand.recorded(
+                    AggregateType.RUN,
+                    runId,
+                    runId,
+                    null,
+                    "RUN_CANCELLING",
+                    Map.of("runningTasks", runningCount, "cancelledUnclaimedTasks", unclaimedTaskIds.size()),
+                    eventTime
+            ));
+        } else {
+            jdbcTaskDispatchDao.markRunCancelled(runId);
+            events.add(RecordExecutionEventCommand.recorded(
+                    AggregateType.RUN,
+                    runId,
+                    runId,
+                    null,
+                    "RUN_CANCELLED",
+                    Map.of("cancelledUnclaimedTasks", unclaimedTaskIds.size()),
+                    eventTime
+            ));
+        }
+
+        executionEventRecorder.recordEvents(events);
+        return jdbcWorkflowRunDao.findRunById(runId)
+                .orElseThrow(() -> new WorkflowRunNotFoundException(runId));
+    }
+
+    private static List<UUID> computeRevertibleDescendants(
+            UUID rootTaskId,
+            List<JdbcTaskDispatchDao.TaskDependencyEdge> edges,
+            Map<UUID, TaskStatus> effectiveStatuses
+    ) {
+        Map<UUID, List<UUID>> childrenByParent = new HashMap<>();
+        Map<UUID, List<UUID>> parentsByChild = new HashMap<>();
+        for (JdbcTaskDispatchDao.TaskDependencyEdge edge : edges) {
+            childrenByParent.computeIfAbsent(edge.parentTaskId(), ignored -> new ArrayList<>())
+                    .add(edge.childTaskId());
+            parentsByChild.computeIfAbsent(edge.childTaskId(), ignored -> new ArrayList<>())
+                    .add(edge.parentTaskId());
+        }
+
+        Set<UUID> reachable = new LinkedHashSet<>();
+        Deque<UUID> queue = new ArrayDeque<>(childrenByParent.getOrDefault(rootTaskId, List.of()));
+        while (!queue.isEmpty()) {
+            UUID current = queue.removeFirst();
+            if (reachable.add(current)) {
+                for (UUID next : childrenByParent.getOrDefault(current, List.of())) {
+                    if (!reachable.contains(next)) {
+                        queue.addLast(next);
+                    }
+                }
+            }
+        }
+
+        List<UUID> reverted = new ArrayList<>();
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (UUID candidate : reachable) {
+                if (effectiveStatuses.get(candidate) != TaskStatus.UPSTREAM_FAILED) {
+                    continue;
+                }
+                boolean hasFailedParent = parentsByChild.getOrDefault(candidate, List.of()).stream()
+                        .map(effectiveStatuses::get)
+                        .anyMatch(parentStatus -> parentStatus == TaskStatus.FAILED
+                                || parentStatus == TaskStatus.UPSTREAM_FAILED
+                                || parentStatus == TaskStatus.CANCELLED);
+                if (!hasFailedParent) {
+                    effectiveStatuses.put(candidate, TaskStatus.PENDING);
+                    reverted.add(candidate);
+                    changed = true;
+                }
+            }
+        }
+        return reverted;
     }
 
     private Optional<WorkflowRunView> findIdempotentRun(UUID workflowId, String idempotencyKey) {
