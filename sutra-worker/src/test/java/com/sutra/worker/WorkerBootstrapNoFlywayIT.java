@@ -7,10 +7,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.util.ClassUtils;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,8 +24,23 @@ import static org.assertj.core.api.Assertions.assertThat;
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = "sutra.worker.enabled=false"
 )
-@Import(PostgresTestConfig.class)
+@Import(WorkerBootstrapNoFlywayIT.IsolatedPostgresConfig.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class WorkerBootstrapNoFlywayIT {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class IsolatedPostgresConfig {
+        @Bean(destroyMethod = "stop")
+        @ServiceConnection
+        PostgreSQLContainer isolatedPostgresContainer() {
+            PostgreSQLContainer container = new PostgreSQLContainer("postgres:18-alpine")
+                    .withDatabaseName("sutra_empty_test")
+                    .withUsername("sutra")
+                    .withPassword("sutra");
+            container.start();
+            return container;
+        }
+    }
 
     @Autowired
     private ObjectProvider<Flyway> flywayProvider;
