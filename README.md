@@ -182,7 +182,7 @@ Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` on `sutra-api` to
 
 ### Milestone 2 — Scheduling, Outbox Relay, Security & Cloud Operations
 1. **Workflow Scheduling:** One-time, delayed, and recurring cron workflow triggers (`workflow_schedules`) with timezone support and `FIRE_NOW` / `SKIP` misfire policies
-2. **Transactional Outbox Relay:** `FOR UPDATE SKIP LOCKED` sweeping over `execution_events`, `/api/outbox` stats/relay endpoints, and Prometheus delivery counters
+2. **Transactional Outbox Relay:** `FOR UPDATE SKIP LOCKED` sweeping over `execution_events`, `/api/outbox` stats/relay endpoints, optional SSRF-guarded HTTP webhook sink (`SUTRA_OUTBOX_WEBHOOK_URL`), and Prometheus delivery counters
 3. **Observability & Load Testing:** Micrometer Prometheus metrics (`/actuator/prometheus`), pre-provisioned Grafana dashboard, SSE `/api/runs/{runId}/stream`, and `k6` burst load benchmark
 4. **Security & Cloud Deployment:** Optional `X-Sutra-Api-Key` control-plane auth, multi-stage Dockerfiles, `fullstack` + `monitoring` Compose profiles, Kubernetes Kustomize manifests (`deploy/k8s`), and GitHub Actions CI
 

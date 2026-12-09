@@ -135,8 +135,10 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [modalError, setModalError] = useState<string | null>(null);
   const [submittingWorkflow, setSubmittingWorkflow] = useState(false);
   const [showSchedulesModal, setShowSchedulesModal] = useState(false);
+  const [schedType, setSchedType] = useState<'CRON' | 'DELAYED'>('CRON');
   const [schedName, setSchedName] = useState('order-every-5m');
   const [schedCron, setSchedCron] = useState('*/5 * * * *');
+  const [schedDelaySeconds, setSchedDelaySeconds] = useState('30');
   const [schedZone, setSchedZone] = useState('UTC');
   const [schedError, setSchedError] = useState<string | null>(null);
   const [submittingSched, setSubmittingSched] = useState(false);
@@ -303,10 +305,16 @@ export const BentoHud: React.FC<BentoHudProps> = ({
     setSchedError(null);
     setSubmittingSched(true);
     try {
+      const parsedDelay = Number(schedDelaySeconds);
+      if (schedType === 'DELAYED' && (!Number.isFinite(parsedDelay) || parsedDelay <= 0)) {
+        setSchedError('Delay seconds must be a positive number.');
+        return;
+      }
       await onCreateSchedule(workflow.id, {
         name: schedName,
-        scheduleType: 'CRON',
-        cronExpression: schedCron,
+        scheduleType: schedType,
+        cronExpression: schedType === 'CRON' ? schedCron : undefined,
+        delaySeconds: schedType === 'DELAYED' ? Math.round(parsedDelay) : undefined,
         zoneId: schedZone,
         misfirePolicy: 'SKIP',
         inputPayload: { orderId: `sched-${Date.now().toString().slice(-4)}`, amountCents: 14900 },
@@ -1011,6 +1019,23 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               </div>
             )}
 
+            <div className="segmented-control" style={{ maxWidth: '220px' }}>
+              <button
+                type="button"
+                className={`seg-btn ${schedType === 'CRON' ? 'active' : ''}`}
+                onClick={() => setSchedType('CRON')}
+              >
+                CRON
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${schedType === 'DELAYED' ? 'active' : ''}`}
+                onClick={() => setSchedType('DELAYED')}
+              >
+                DELAYED (s)
+              </button>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.8fr auto', gap: '6px' }}>
               <input
                 className="live-select"
@@ -1018,12 +1043,23 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                 onChange={(e) => setSchedName(e.target.value)}
                 placeholder="Schedule name"
               />
-              <input
-                className="live-select"
-                value={schedCron}
-                onChange={(e) => setSchedCron(e.target.value)}
-                placeholder="*/5 * * * *"
-              />
+              {schedType === 'CRON' ? (
+                <input
+                  className="live-select"
+                  value={schedCron}
+                  onChange={(e) => setSchedCron(e.target.value)}
+                  placeholder="*/5 * * * *"
+                />
+              ) : (
+                <input
+                  type="number"
+                  min={1}
+                  className="live-select"
+                  value={schedDelaySeconds}
+                  onChange={(e) => setSchedDelaySeconds(e.target.value)}
+                  placeholder="Delay (seconds)"
+                />
+              )}
               <input
                 className="live-select"
                 value={schedZone}

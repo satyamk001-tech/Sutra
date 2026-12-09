@@ -51,6 +51,11 @@ sutra:
     enabled: true
     poll-interval: 1s
     batch-size: 50
+    webhook:
+      enabled: false
+      url: ${SUTRA_OUTBOX_WEBHOOK_URL:}
+      timeout: 3s
+      allow-private-network: false
   security:
     enabled: false
     api-key: ${SUTRA_API_KEY:}
