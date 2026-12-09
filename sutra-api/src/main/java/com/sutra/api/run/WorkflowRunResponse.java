@@ -30,7 +30,9 @@ public record WorkflowRunResponse(
         Instant startedAt,
         Instant completedAt,
         Instant cancelledAt,
-        List<TaskSummaryResponse> tasks
+        List<TaskSummaryResponse> tasks,
+        String tenantId,
+        String traceparent
 ) {
 
     public static WorkflowRunResponse from(WorkflowRunView view) {
@@ -48,7 +50,9 @@ public record WorkflowRunResponse(
                 view.startedAt(),
                 view.completedAt(),
                 view.cancelledAt(),
-                view.tasks().stream().map(TaskSummaryResponse::from).toList()
+                view.tasks().stream().map(TaskSummaryResponse::from).toList(),
+                view.tenantId(),
+                view.traceparent()
         );
     }
 

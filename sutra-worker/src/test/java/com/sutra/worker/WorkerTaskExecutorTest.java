@@ -236,6 +236,8 @@ class WorkerTaskExecutorTest {
                     assertThat(MDC.get("sutra.taskId")).isEqualTo(taskId.toString());
                     assertThat(MDC.get("sutra.stepKey")).isEqualTo("step-1");
                     assertThat(MDC.get("sutra.fencingToken")).isEqualTo("7");
+                    assertThat(MDC.get("sutra.tenantId")).isEqualTo("acme-corp");
+                    assertThat(MDC.get("traceId")).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
                     assertThat(MDC.get("trace")).isEqualTo("outer-span");
                     return TaskResult.success("{\"ok\":true}");
                 }
@@ -246,11 +248,17 @@ class WorkerTaskExecutorTest {
                     taskDispatchService,
                     properties
             );
-            executor.executeClaimedTask(workerId, claimed(taskId, runId, "mdc.check", 7L));
+            ClaimedTask tracedTask = new ClaimedTask(
+                    taskId, runId, "step-1", "mdc.check", "{}", 1, 3, 7L,
+                    Instant.now().plusSeconds(30), 300,
+                    "acme-corp", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+            );
+            executor.executeClaimedTask(workerId, tracedTask);
 
             assertThat(MDC.get("trace")).isEqualTo("outer-span");
             assertThat(MDC.get("sutra.workerId")).isNull();
             assertThat(MDC.get("sutra.taskId")).isNull();
+            assertThat(MDC.get("traceId")).isNull();
         } finally {
             MDC.clear();
         }

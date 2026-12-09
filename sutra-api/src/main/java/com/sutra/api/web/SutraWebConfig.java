@@ -41,6 +41,7 @@ public class SutraWebConfig implements WebMvcConfigurer {
                         "http://127.0.0.1:3000"
                 )
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("*");
+                .allowedHeaders("*")
+                .exposedHeaders("X-Sutra-Correlation-Id", "X-Sutra-Tenant-Id", "traceparent");
     }
 }

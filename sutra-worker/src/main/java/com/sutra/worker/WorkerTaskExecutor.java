@@ -194,6 +194,15 @@ public class WorkerTaskExecutor implements DisposableBean {
         context.put("sutra.taskId", task.taskId().toString());
         context.put("sutra.stepKey", task.stepKey());
         context.put("sutra.fencingToken", String.valueOf(task.fencingToken()));
+        context.put("sutra.tenantId", task.tenantId());
+        if (task.traceparent() != null && !task.traceparent().isBlank()) {
+            context.put("traceparent", task.traceparent());
+            String[] parts = task.traceparent().split("-");
+            if (parts.length == 4 && parts[1].length() == 32) {
+                context.put("traceId", parts[1]);
+                context.put("spanId", parts[2]);
+            }
+        }
         return Map.copyOf(context);
     }
 

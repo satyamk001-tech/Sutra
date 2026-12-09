@@ -69,8 +69,10 @@ public class JdbcTaskDispatchDao {
                             last_heartbeat_at = clock_timestamp(),
                             started_at = COALESCE(t.started_at, clock_timestamp()),
                             updated_at = clock_timestamp()
-                        FROM candidate c
+                        FROM candidate c,
+                             workflow_runs r
                         WHERE t.id = c.id
+                          AND r.id = t.run_id
                         RETURNING t.id,
                                   t.run_id,
                                   t.step_key,
@@ -80,7 +82,9 @@ public class JdbcTaskDispatchDao {
                                   t.max_attempts,
                                   t.fencing_token,
                                   t.lease_expires_at,
-                                  t.timeout_seconds
+                                  t.timeout_seconds,
+                                  r.tenant_id,
+                                  r.traceparent
                         """)
                 .param("supportedTaskTypes", textArrayParam(supportedTaskTypes))
                 .param("workerId", workerId)
@@ -95,7 +99,9 @@ public class JdbcTaskDispatchDao {
                         rs.getInt("max_attempts"),
                         rs.getLong("fencing_token"),
                         rs.getTimestamp("lease_expires_at").toInstant(),
-                        rs.getInt("timeout_seconds")
+                        rs.getInt("timeout_seconds"),
+                        rs.getString("tenant_id"),
+                        rs.getString("traceparent")
                 ))
                 .optional();
     }

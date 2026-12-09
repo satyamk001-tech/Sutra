@@ -59,7 +59,10 @@ public record CreateWorkflowRequest(
             JsonNode defaultConfig,
 
             @Valid
-            RetryPolicyRequest retryPolicy
+            RetryPolicyRequest retryPolicy,
+
+            @Size(max = 120, message = "Compensation task type must not exceed 120 characters")
+            String compensationTaskType
     ) {
         public WorkflowStepDefinition toDefinition() {
             return new WorkflowStepDefinition(
@@ -67,7 +70,8 @@ public record CreateWorkflowRequest(
                     name,
                     taskType,
                     defaultConfig,
-                    retryPolicy != null ? retryPolicy.toRetryPolicy() : RetryPolicy.defaults()
+                    retryPolicy != null ? retryPolicy.toRetryPolicy() : RetryPolicy.defaults(),
+                    compensationTaskType
             );
         }
     }

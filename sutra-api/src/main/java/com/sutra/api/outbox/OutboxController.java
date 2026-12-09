@@ -3,6 +3,7 @@ package com.sutra.api.outbox;
 import com.sutra.core.eventsaudit.OutboxRelayService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,6 +17,7 @@ import java.util.Objects;
  */
 @RestController
 @RequestMapping("/api/outbox")
+@ConditionalOnProperty(prefix = "sutra.api.modules.outbox", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Outbox Relay", description = "Inspect transactional outbox backlog and manually flush events")
 public class OutboxController {
 

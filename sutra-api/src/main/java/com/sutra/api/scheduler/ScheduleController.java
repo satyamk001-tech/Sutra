@@ -5,6 +5,7 @@ import com.sutra.core.scheduler.ScheduleView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,6 +23,7 @@ import java.util.UUID;
  * REST endpoints for creating, listing, pausing, and resuming workflow schedules.
  */
 @RestController
+@ConditionalOnProperty(prefix = "sutra.api.modules.scheduler", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Workflow Schedules", description = "Create, inspect, pause, and resume scheduled workflow triggers")
 public class ScheduleController {
 

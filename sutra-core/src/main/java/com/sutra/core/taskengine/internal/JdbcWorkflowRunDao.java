@@ -48,6 +48,20 @@ public class JdbcWorkflowRunDao {
             JsonNode inputPayload,
             Instant now
     ) {
+        insertRun(runId, workflowId, status, triggerType, idempotencyKey, inputPayload, now, "default", null);
+    }
+
+    public void insertRun(
+            UUID runId,
+            UUID workflowId,
+            RunStatus status,
+            String triggerType,
+            String idempotencyKey,
+            JsonNode inputPayload,
+            Instant now,
+            String tenantId,
+            String traceparent
+    ) {
         jdbcClient.sql("""
                         INSERT INTO workflow_runs (
                             id,
@@ -58,7 +72,9 @@ public class JdbcWorkflowRunDao {
                             input_payload,
                             version,
                             created_at,
-                            started_at
+                            started_at,
+                            tenant_id,
+                            traceparent
                         ) VALUES (
                             :id,
                             :workflowId,
@@ -68,7 +84,9 @@ public class JdbcWorkflowRunDao {
                             :inputPayload,
                             0,
                             :createdAt,
-                            :startedAt
+                            :startedAt,
+                            :tenantId,
+                            :traceparent
                         )
                         """)
                 .param("id", runId)
@@ -79,6 +97,8 @@ public class JdbcWorkflowRunDao {
                 .param("inputPayload", jsonbCodec.toPgJsonb(inputPayload))
                 .param("createdAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("startedAt", PgTimestamps.toUtc(now), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("tenantId", tenantId != null && !tenantId.isBlank() ? tenantId : "default")
+                .param("traceparent", traceparent, Types.VARCHAR)
                 .update();
     }
 
@@ -176,6 +196,10 @@ public class JdbcWorkflowRunDao {
     }
 
     public List<WorkflowRunView> findRecentRuns(int limit, RunStatus status, UUID workflowId) {
+        return findRecentRuns(limit, status, workflowId, null);
+    }
+
+    public List<WorkflowRunView> findRecentRuns(int limit, RunStatus status, UUID workflowId, String tenantId) {
         StringBuilder sql = new StringBuilder("""
                         SELECT id,
                                workflow_id,
@@ -189,7 +213,9 @@ public class JdbcWorkflowRunDao {
                                created_at,
                                started_at,
                                completed_at,
-                               cancelled_at
+                               cancelled_at,
+                               tenant_id,
+                               traceparent
                         FROM workflow_runs
                         WHERE 1 = 1
                         """);
@@ -198,6 +224,9 @@ public class JdbcWorkflowRunDao {
         }
         if (workflowId != null) {
             sql.append("\nAND workflow_id = :workflowId");
+        }
+        if (tenantId != null && !tenantId.isBlank()) {
+            sql.append("\nAND tenant_id = :tenantId");
         }
         sql.append("\nORDER BY created_at DESC\nLIMIT :limit");
 
@@ -208,6 +237,9 @@ public class JdbcWorkflowRunDao {
         }
         if (workflowId != null) {
             spec = spec.param("workflowId", workflowId);
+        }
+        if (tenantId != null && !tenantId.isBlank()) {
+            spec = spec.param("tenantId", tenantId);
         }
 
         return spec
@@ -227,7 +259,9 @@ public class JdbcWorkflowRunDao {
                         toInstant(rs.getTimestamp("started_at")),
                         toInstant(rs.getTimestamp("completed_at")),
                         toInstant(rs.getTimestamp("cancelled_at")),
-                        findTasksByRunId(rs.getObject("id", UUID.class))
+                        findTasksByRunId(rs.getObject("id", UUID.class)),
+                        rs.getString("tenant_id"),
+                        rs.getString("traceparent")
                 ))
                 .list();
     }
@@ -246,7 +280,9 @@ public class JdbcWorkflowRunDao {
                                created_at,
                                started_at,
                                completed_at,
-                               cancelled_at
+                               cancelled_at,
+                               tenant_id,
+                               traceparent
                         FROM workflow_runs
                         WHERE id = :runId
                         """)
@@ -267,7 +303,9 @@ public class JdbcWorkflowRunDao {
                         toInstant(rs.getTimestamp("started_at")),
                         toInstant(rs.getTimestamp("completed_at")),
                         toInstant(rs.getTimestamp("cancelled_at")),
-                        findTasksByRunId(rs.getObject("id", UUID.class))
+                        findTasksByRunId(rs.getObject("id", UUID.class)),
+                        rs.getString("tenant_id"),
+                        rs.getString("traceparent")
                 ))
                 .optional();
     }
@@ -286,7 +324,9 @@ public class JdbcWorkflowRunDao {
                                created_at,
                                started_at,
                                completed_at,
-                               cancelled_at
+                               cancelled_at,
+                               tenant_id,
+                               traceparent
                         FROM workflow_runs
                         WHERE workflow_id = :workflowId
                           AND idempotency_key = :idempotencyKey
@@ -309,7 +349,57 @@ public class JdbcWorkflowRunDao {
                         toInstant(rs.getTimestamp("started_at")),
                         toInstant(rs.getTimestamp("completed_at")),
                         toInstant(rs.getTimestamp("cancelled_at")),
-                        findTasksByRunId(rs.getObject("id", UUID.class))
+                        findTasksByRunId(rs.getObject("id", UUID.class)),
+                        rs.getString("tenant_id"),
+                        rs.getString("traceparent")
+                ))
+                .optional();
+    }
+
+    public Optional<WorkflowRunView> findRunByTriggerAndIdempotencyKey(String triggerType, String idempotencyKey) {
+        return jdbcClient.sql("""
+                        SELECT id,
+                               workflow_id,
+                               status,
+                               trigger_type,
+                               idempotency_key,
+                               input_payload::text AS input_payload_text,
+                               output_payload::text AS output_payload_text,
+                               failure_reason,
+                               version,
+                               created_at,
+                               started_at,
+                               completed_at,
+                               cancelled_at,
+                               tenant_id,
+                               traceparent
+                        FROM workflow_runs
+                        WHERE trigger_type = :triggerType
+                          AND idempotency_key = :idempotencyKey
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """)
+                .param("triggerType", triggerType)
+                .param("idempotencyKey", idempotencyKey)
+                .query((rs, rowNum) -> mapRunRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("workflow_id", UUID.class),
+                        RunStatus.valueOf(rs.getString("status")),
+                        rs.getString("trigger_type"),
+                        rs.getString("idempotency_key"),
+                        jsonbCodec.readTree(rs.getString("input_payload_text")),
+                        rs.getString("output_payload_text") != null
+                                ? jsonbCodec.readTree(rs.getString("output_payload_text"))
+                                : null,
+                        rs.getString("failure_reason"),
+                        rs.getLong("version"),
+                        toInstant(rs.getTimestamp("created_at")),
+                        toInstant(rs.getTimestamp("started_at")),
+                        toInstant(rs.getTimestamp("completed_at")),
+                        toInstant(rs.getTimestamp("cancelled_at")),
+                        findTasksByRunId(rs.getObject("id", UUID.class)),
+                        rs.getString("tenant_id"),
+                        rs.getString("traceparent")
                 ))
                 .optional();
     }
@@ -505,7 +595,9 @@ public class JdbcWorkflowRunDao {
             Instant startedAt,
             Instant completedAt,
             Instant cancelledAt,
-            List<TaskView> tasks
+            List<TaskView> tasks,
+            String tenantId,
+            String traceparent
     ) {
         return new WorkflowRunView(
                 id,
@@ -521,7 +613,9 @@ public class JdbcWorkflowRunDao {
                 startedAt,
                 completedAt,
                 cancelledAt,
-                tasks
+                tasks,
+                tenantId,
+                traceparent
         );
     }
 

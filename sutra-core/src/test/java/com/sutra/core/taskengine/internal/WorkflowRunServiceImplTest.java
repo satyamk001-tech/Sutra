@@ -15,6 +15,7 @@ import com.sutra.core.taskengine.TaskView;
 import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
 import com.sutra.core.taskengine.WorkflowRunView;
+import com.sutra.core.workflow.RegisterWorkflowCommand;
 import com.sutra.core.workflow.WorkflowCatalogService;
 import com.sutra.core.workflow.WorkflowDefinitionView;
 import com.sutra.core.workflow.WorkflowEdgeView;
@@ -373,14 +374,92 @@ class WorkflowRunServiceImplTest {
     @Test
     void clampsLimitAndForwardsStatusAndWorkflowIdFiltersToDao() {
         UUID workflowId = UUID.randomUUID();
-        when(jdbcWorkflowRunDao.findRecentRuns(100, RunStatus.FAILED, workflowId)).thenReturn(List.of());
-        when(jdbcWorkflowRunDao.findRecentRuns(1, null, null)).thenReturn(List.of());
+        when(jdbcWorkflowRunDao.findRecentRuns(100, RunStatus.FAILED, workflowId, null)).thenReturn(List.of());
+        when(jdbcWorkflowRunDao.findRecentRuns(1, null, null, null)).thenReturn(List.of());
 
         service.listRecentRuns(500, RunStatus.FAILED, workflowId);
         service.listRecentRuns(0);
 
-        verify(jdbcWorkflowRunDao).findRecentRuns(100, RunStatus.FAILED, workflowId);
-        verify(jdbcWorkflowRunDao).findRecentRuns(1, null, null);
+        verify(jdbcWorkflowRunDao).findRecentRuns(100, RunStatus.FAILED, workflowId, null);
+        verify(jdbcWorkflowRunDao).findRecentRuns(1, null, null, null);
+    }
+
+    @Test
+    void compensatesFailedRunBySchedulingReverseOrderSagaSteps() {
+        UUID origWorkflowId = UUID.randomUUID();
+        UUID origRunId = UUID.randomUUID();
+        UUID step1Id = UUID.randomUUID();
+        UUID step2Id = UUID.randomUUID();
+        UUID compWorkflowId = UUID.randomUUID();
+
+        WorkflowStepView s1 = new WorkflowStepView(
+                step1Id, "debit", "Debit Card", "payment.debit",
+                jsonMapper.createObjectNode(), RetryPolicy.defaults(), FIXED_NOW, "payment.refund");
+        WorkflowStepView s2 = new WorkflowStepView(
+                step2Id, "reserve", "Reserve Stock", "inventory.reserve",
+                jsonMapper.createObjectNode(), RetryPolicy.defaults(), FIXED_NOW, "inventory.release");
+
+        WorkflowDefinitionView origWf = new WorkflowDefinitionView(
+                origWorkflowId, "checkout", 1, null, WorkflowStatus.ACTIVE,
+                FIXED_NOW, FIXED_NOW, List.of(s1, s2), List.of()
+        );
+        TaskView t1 = new TaskView(
+                UUID.randomUUID(), origRunId, step1Id, "debit", "payment.debit", TaskStatus.SUCCEEDED,
+                jsonMapper.createObjectNode(), jsonMapper.createObjectNode().put("txId", "tx-1"),
+                1, RetryPolicy.defaults(), 0, 1L, null, null, null, FIXED_NOW, null,
+                FIXED_NOW, FIXED_NOW.minusSeconds(10), FIXED_NOW.minusSeconds(5), FIXED_NOW
+        );
+        TaskView t2 = new TaskView(
+                UUID.randomUUID(), origRunId, step2Id, "reserve", "inventory.reserve", TaskStatus.SUCCEEDED,
+                jsonMapper.createObjectNode(), jsonMapper.createObjectNode().put("resId", "r-2"),
+                1, RetryPolicy.defaults(), 0, 1L, null, null, null, FIXED_NOW, null,
+                FIXED_NOW, FIXED_NOW.minusSeconds(4), FIXED_NOW.minusSeconds(1), FIXED_NOW
+        );
+        WorkflowRunView failedRun = new WorkflowRunView(
+                origRunId, origWorkflowId, RunStatus.FAILED, "API", null,
+                jsonMapper.createObjectNode().put("orderId", "ord-9"), null, "ship failed", 2L,
+                FIXED_NOW, FIXED_NOW, null, null, List.of(t1, t2)
+        );
+
+        when(jdbcWorkflowRunDao.findRunByTriggerAndIdempotencyKey("COMPENSATION", "compensate:" + origRunId))
+                .thenReturn(Optional.empty());
+        when(jdbcWorkflowRunDao.findRunById(origRunId)).thenReturn(Optional.of(failedRun));
+        when(workflowCatalogService.getWorkflow(origWorkflowId)).thenReturn(origWf);
+        when(workflowCatalogService.registerWorkflow(any(RegisterWorkflowCommand.class)))
+                .thenAnswer(inv -> {
+                    RegisterWorkflowCommand cmd = inv.getArgument(0);
+                    assertThat(cmd.steps()).extracting("stepKey", "taskType")
+                            .containsExactly(
+                                    org.assertj.core.groups.Tuple.tuple("compensate-reserve", "inventory.release"),
+                                    org.assertj.core.groups.Tuple.tuple("compensate-debit", "payment.refund")
+                            );
+                    assertThat(cmd.edges()).hasSize(1);
+                    UUID c1 = UUID.randomUUID();
+                    UUID c2 = UUID.randomUUID();
+                    WorkflowDefinitionView created = new WorkflowDefinitionView(
+                            compWorkflowId, cmd.name(), 1, cmd.description(), WorkflowStatus.ACTIVE,
+                            FIXED_NOW, FIXED_NOW,
+                            List.of(
+                                    new WorkflowStepView(c1, "compensate-reserve", "Compensate Reserve Stock",
+                                            "inventory.release", cmd.steps().get(0).defaultConfig(),
+                                            RetryPolicy.defaults(), FIXED_NOW),
+                                    new WorkflowStepView(c2, "compensate-debit", "Compensate Debit Card",
+                                            "payment.refund", cmd.steps().get(1).defaultConfig(),
+                                            RetryPolicy.defaults(), FIXED_NOW)
+                            ),
+                            List.of(new WorkflowEdgeView(UUID.randomUUID(), c1, "compensate-reserve",
+                                    c2, "compensate-debit", FIXED_NOW))
+                    );
+                    when(workflowCatalogService.getWorkflow(compWorkflowId)).thenReturn(created);
+                    return created;
+                });
+
+        StartWorkflowRunResult result = service.compensateRun(origRunId);
+
+        assertThat(result.created()).isTrue();
+        assertThat(result.run().triggerType()).isEqualTo("COMPENSATION");
+        assertThat(result.run().idempotencyKey()).isEqualTo("compensate:" + origRunId);
+        assertThat(result.run().tasks()).hasSize(2);
     }
 
     private WorkflowDefinitionView singleStepWorkflow(UUID workflowId, WorkflowStatus status) {

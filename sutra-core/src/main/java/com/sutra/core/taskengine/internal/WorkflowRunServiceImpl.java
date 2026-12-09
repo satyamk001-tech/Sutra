@@ -16,9 +16,12 @@ import com.sutra.core.taskengine.WorkflowNotActiveException;
 import com.sutra.core.taskengine.WorkflowRunNotFoundException;
 import com.sutra.core.taskengine.WorkflowRunService;
 import com.sutra.core.taskengine.WorkflowRunView;
+import com.sutra.core.workflow.RegisterWorkflowCommand;
 import com.sutra.core.workflow.WorkflowCatalogService;
 import com.sutra.core.workflow.WorkflowDefinitionView;
+import com.sutra.core.workflow.WorkflowEdgeDefinition;
 import com.sutra.core.workflow.WorkflowEdgeView;
+import com.sutra.core.workflow.WorkflowStepDefinition;
 import com.sutra.core.workflow.WorkflowStepView;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -131,8 +134,14 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
     @Override
     @Transactional(readOnly = true)
     public List<WorkflowRunView> listRecentRuns(int limit, RunStatus status, UUID workflowId) {
+        return listRecentRuns(limit, status, workflowId, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkflowRunView> listRecentRuns(int limit, RunStatus status, UUID workflowId, String tenantId) {
         int clampedLimit = Math.max(1, Math.min(limit, 100));
-        return jdbcWorkflowRunDao.findRecentRuns(clampedLimit, status, workflowId);
+        return jdbcWorkflowRunDao.findRecentRuns(clampedLimit, status, workflowId, tenantId);
     }
 
     @Override
@@ -320,6 +329,107 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
                 .orElseThrow(() -> new WorkflowRunNotFoundException(runId));
     }
 
+    @Override
+    public StartWorkflowRunResult compensateRun(UUID runId) {
+        Objects.requireNonNull(runId, "runId must not be null");
+        String compensationKey = "compensate:" + runId;
+        Optional<WorkflowRunView> existing = jdbcWorkflowRunDao
+                .findRunByTriggerAndIdempotencyKey("COMPENSATION", compensationKey);
+        if (existing.isPresent()) {
+            return new StartWorkflowRunResult(existing.get(), false);
+        }
+
+        WorkflowRunView originalRun = getRun(runId);
+        if (originalRun.status() != RunStatus.FAILED && originalRun.status() != RunStatus.CANCELLED) {
+            throw new InvalidRunStateException(
+                    runId,
+                    originalRun.status(),
+                    "Only FAILED or CANCELLED runs can trigger saga compensation"
+            );
+        }
+
+        WorkflowDefinitionView originalWorkflow = workflowCatalogService.getWorkflow(originalRun.workflowId());
+        Map<String, WorkflowStepView> stepByKey = new LinkedHashMap<>();
+        for (WorkflowStepView step : originalWorkflow.steps()) {
+            stepByKey.put(step.stepKey(), step);
+        }
+
+        List<TaskView> compensableTasks = originalRun.tasks().stream()
+                .filter(task -> task.status() == TaskStatus.SUCCEEDED)
+                .filter(task -> {
+                    WorkflowStepView step = stepByKey.get(task.stepKey());
+                    return step != null
+                            && step.compensationTaskType() != null
+                            && !step.compensationTaskType().isBlank();
+                })
+                .sorted((a, b) -> {
+                    Instant aTime = a.finishedAt() != null ? a.finishedAt() : a.createdAt();
+                    Instant bTime = b.finishedAt() != null ? b.finishedAt() : b.createdAt();
+                    int cmp = bTime.compareTo(aTime);
+                    return cmp != 0 ? cmp : b.stepKey().compareTo(a.stepKey());
+                })
+                .toList();
+
+        if (compensableTasks.isEmpty()) {
+            throw new InvalidRunStateException(
+                    runId,
+                    originalRun.status(),
+                    "No SUCCEEDED tasks declare a compensationTaskType for run " + runId
+            );
+        }
+
+        List<WorkflowStepDefinition> compSteps = new ArrayList<>(compensableTasks.size());
+        List<WorkflowEdgeDefinition> compEdges = new ArrayList<>(Math.max(0, compensableTasks.size() - 1));
+        ObjectNode succeededOutputs = jsonMapper.createObjectNode();
+
+        for (int i = 0; i < compensableTasks.size(); i++) {
+            TaskView task = compensableTasks.get(i);
+            WorkflowStepView origStep = stepByKey.get(task.stepKey());
+            String compStepKey = "compensate-" + task.stepKey();
+            if (task.outputPayload() != null) {
+                succeededOutputs.set(task.stepKey(), task.outputPayload().deepCopy());
+            }
+            ObjectNode stepConfig = jsonMapper.createObjectNode();
+            stepConfig.put("originalRunId", runId.toString());
+            stepConfig.put("originalTaskId", task.id().toString());
+            stepConfig.put("originalStepKey", task.stepKey());
+            compSteps.add(new WorkflowStepDefinition(
+                    compStepKey,
+                    "Compensate " + origStep.name(),
+                    origStep.compensationTaskType().trim(),
+                    stepConfig,
+                    origStep.retryPolicy()
+            ));
+            if (i > 0) {
+                compEdges.add(new WorkflowEdgeDefinition(compSteps.get(i - 1).stepKey(), compStepKey));
+            }
+        }
+
+        WorkflowDefinitionView compWorkflow = workflowCatalogService.registerWorkflow(new RegisterWorkflowCommand(
+                "saga-comp-" + runId.toString().substring(0, 8),
+                null,
+                "Saga compensation for run " + runId,
+                compSteps,
+                compEdges
+        ));
+
+        ObjectNode compInput = jsonMapper.createObjectNode();
+        compInput.put("compensatedRunId", runId.toString());
+        compInput.set("originalInput", originalRun.inputPayload() != null
+                ? originalRun.inputPayload().deepCopy()
+                : jsonMapper.createObjectNode());
+        compInput.set("originalOutputs", succeededOutputs);
+
+        return startRun(new StartWorkflowRunCommand(
+                compWorkflow.id(),
+                "COMPENSATION",
+                compensationKey,
+                compInput,
+                originalRun.tenantId(),
+                originalRun.traceparent()
+        ));
+    }
+
     private static List<UUID> computeRevertibleDescendants(
             UUID rootTaskId,
             List<JdbcTaskDispatchDao.TaskDependencyEdge> edges,
@@ -481,16 +591,34 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
         if (command.idempotencyKey() != null) {
             runEventPayload.put("idempotencyKey", command.idempotencyKey());
         }
+        runEventPayload.put("tenantId", command.tenantId());
+        if (command.traceparent() != null) {
+            runEventPayload.put("traceparent", command.traceparent());
+        }
 
-        jdbcWorkflowRunDao.insertRun(
-                runId,
-                workflow.id(),
-                RunStatus.RUNNING,
-                command.triggerType(),
-                command.idempotencyKey(),
-                command.inputPayload(),
-                now
-        );
+        if (!"default".equals(command.tenantId()) || command.traceparent() != null) {
+            jdbcWorkflowRunDao.insertRun(
+                    runId,
+                    workflow.id(),
+                    RunStatus.RUNNING,
+                    command.triggerType(),
+                    command.idempotencyKey(),
+                    command.inputPayload(),
+                    now,
+                    command.tenantId(),
+                    command.traceparent()
+            );
+        } else {
+            jdbcWorkflowRunDao.insertRun(
+                    runId,
+                    workflow.id(),
+                    RunStatus.RUNNING,
+                    command.triggerType(),
+                    command.idempotencyKey(),
+                    command.inputPayload(),
+                    now
+            );
+        }
         jdbcWorkflowRunDao.insertTasks(taskRows);
         jdbcWorkflowRunDao.insertDependencies(depRows);
 
@@ -519,7 +647,9 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
                 now,
                 null,
                 null,
-                taskViews
+                taskViews,
+                command.tenantId(),
+                command.traceparent()
         );
     }
 

@@ -12,11 +12,15 @@ import {
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const apiKey = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_api_key') : null;
+  const tenantId = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_tenant_id') : null;
+  const role = typeof window !== 'undefined' ? window.localStorage.getItem('sutra_role') : null;
   const response = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
       ...(apiKey ? { 'X-Sutra-Api-Key': apiKey } : {}),
+      ...(tenantId ? { 'X-Sutra-Tenant-Id': tenantId } : {}),
+      ...(role ? { 'X-Sutra-Role': role } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -146,6 +150,9 @@ export const sutraApiClient = {
 
   cancelRun: (runId: string) =>
     requestJson<WorkflowRunResponse>(`/api/runs/${runId}/cancel`, { method: 'POST' }),
+
+  compensateRun: (runId: string) =>
+    requestJson<WorkflowRunResponse>(`/api/runs/${runId}/compensate`, { method: 'POST' }),
 
   getOutboxStats: () => requestJson<OutboxStatsResponse>('/api/outbox/stats'),
 

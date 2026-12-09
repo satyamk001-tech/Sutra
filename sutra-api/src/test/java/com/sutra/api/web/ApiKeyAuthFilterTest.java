@@ -57,4 +57,60 @@ class ApiKeyAuthFilterTest {
         filter.doFilter(healthReq, new MockHttpServletResponse(), healthChain);
         assertThat(healthChain.getRequest()).isSameAs(healthReq);
     }
+
+    @Test
+    void enforcesRbacAndHs256OidcJwtClaimsWhenEnabled() throws Exception {
+        String hmacSecret = "super-secret-oidc-hmac-key-256-bits-long";
+        ApiKeyAuthFilter filter = new ApiKeyAuthFilter(
+                true,
+                "sutra-api-key",
+                true,
+                hmacSecret,
+                "https://auth.sutra.local",
+                tools.jackson.databind.json.JsonMapper.builder().build()
+        );
+
+        // VIEWER via header cannot mutate
+        MockHttpServletRequest viewerWrite = new MockHttpServletRequest("POST", "/api/workflows/123/runs");
+        viewerWrite.addHeader(ApiKeyAuthFilter.API_KEY_HEADER, "sutra-api-key");
+        viewerWrite.addHeader(ApiKeyAuthFilter.ROLE_HEADER, "VIEWER");
+        MockHttpServletResponse viewerWriteRes = new MockHttpServletResponse();
+        filter.doFilter(viewerWrite, viewerWriteRes, new MockFilterChain());
+        assertThat(viewerWriteRes.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+
+        // OPERATOR via valid HS256 OIDC JWT can start run and binds tenant_id claim
+        String jwt = signHs256Jwt(
+                hmacSecret,
+                "{\"iss\":\"https://auth.sutra.local\",\"sub\":\"ops-1\",\"role\":\"OPERATOR\",\"tenant_id\":\"tenant-eu\",\"exp\":4102444800}"
+        );
+        MockHttpServletRequest opRun = new MockHttpServletRequest("POST", "/api/workflows/123/runs");
+        opRun.addHeader("Authorization", "Bearer " + jwt);
+        MockFilterChain opChain = new MockFilterChain();
+        try {
+            filter.doFilter(opRun, new MockHttpServletResponse(), opChain);
+            assertThat(opChain.getRequest()).isSameAs(opRun);
+            assertThat(TenantAndTraceContext.currentTenantId()).isEqualTo("tenant-eu");
+        } finally {
+            TenantAndTraceContext.clear();
+        }
+
+        // OPERATOR cannot archive workflows
+        MockHttpServletRequest opArchive = new MockHttpServletRequest("POST", "/api/workflows/123/archive");
+        opArchive.addHeader("Authorization", "Bearer " + jwt);
+        MockHttpServletResponse opArchiveRes = new MockHttpServletResponse();
+        filter.doFilter(opArchive, opArchiveRes, new MockFilterChain());
+        assertThat(opArchiveRes.getStatus()).isEqualTo(HttpServletResponse.SC_FORBIDDEN);
+        TenantAndTraceContext.clear();
+    }
+
+    private static String signHs256Jwt(String secret, String payloadJson) throws Exception {
+        java.util.Base64.Encoder encoder = java.util.Base64.getUrlEncoder().withoutPadding();
+        String header = encoder.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String payload = encoder.encodeToString(payloadJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String signingInput = header + "." + payload;
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        String sig = encoder.encodeToString(mac.doFinal(signingInput.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return signingInput + "." + sig;
+    }
 }

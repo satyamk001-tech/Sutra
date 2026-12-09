@@ -5,6 +5,7 @@ import com.sutra.core.workflow.WorkflowDefinitionView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,6 +25,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/workflows")
+@ConditionalOnProperty(prefix = "sutra.api.modules.workflows", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Workflow Definitions", description = "Register and retrieve versioned workflow DAG definitions")
 public class WorkflowController {
 

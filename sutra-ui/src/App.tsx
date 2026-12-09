@@ -250,6 +250,18 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCompensateRun = async () => {
+    if (mode !== 'live') {
+      return;
+    }
+    try {
+      const compRun = await sutraApiClient.compensateRun(currentRun.id);
+      await loadLiveState(compRun.id);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to start Saga compensation');
+    }
+  };
+
   const handleSeedOrderWorkflow = async () => {
     try {
       const created = await sutraApiClient.registerOrderWorkflowTemplate();
@@ -348,6 +360,7 @@ export const App: React.FC = () => {
         onStartRun={handleStartRun}
         onRetryTask={handleRetryTask}
         onCancelRun={handleCancelRun}
+        onCompensateRun={handleCompensateRun}
         onResetCamera={() => setResetCameraSignal((n) => n + 1)}
         onFocusSelectedNode={() => setFocusCameraSignal((n) => n + 1)}
         autoOrbit={autoOrbit}

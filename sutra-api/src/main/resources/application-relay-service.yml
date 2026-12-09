@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: sutra-relay-service
+
+sutra:
+  bootstrap:
+    seed-order-workflow: false
+  recovery:
+    enabled: true
+  scheduler:
+    enabled: false
+  outbox:
+    enabled: true
+  api:
+    modules:
+      workflows:
+        enabled: false
+      runs:
+        enabled: false
+      scheduler:
+        enabled: false
+      workers:
+        enabled: false
+      outbox:
+        enabled: true

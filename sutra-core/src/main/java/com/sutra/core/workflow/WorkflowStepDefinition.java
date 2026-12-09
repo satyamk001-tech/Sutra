@@ -11,6 +11,16 @@ public record WorkflowStepDefinition(
         String name,
         String taskType,
         JsonNode defaultConfig,
-        RetryPolicy retryPolicy
+        RetryPolicy retryPolicy,
+        String compensationTaskType
 ) {
+    public WorkflowStepDefinition(
+            String stepKey,
+            String name,
+            String taskType,
+            JsonNode defaultConfig,
+            RetryPolicy retryPolicy
+    ) {
+        this(stepKey, name, taskType, defaultConfig, retryPolicy, null);
+    }
 }

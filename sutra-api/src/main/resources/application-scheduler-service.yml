@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: sutra-scheduler-service
+
+sutra:
+  bootstrap:
+    seed-order-workflow: false
+  recovery:
+    enabled: false
+  scheduler:
+    enabled: true
+  outbox:
+    enabled: false
+  api:
+    modules:
+      workflows:
+        enabled: false
+      runs:
+        enabled: false
+      scheduler:
+        enabled: true
+      workers:
+        enabled: false
+      outbox:
+        enabled: false

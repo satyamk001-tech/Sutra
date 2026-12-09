@@ -1,5 +1,7 @@
 # SUTRA — Scalable Unified Task Routing & Automation
 
+[![SUTRA CI](https://github.com/satyamk001-tech/Sutra/actions/workflows/ci.yml/badge.svg)](https://github.com/satyamk001-tech/Sutra/actions/workflows/ci.yml)
+
 > *Connecting tasks. Orchestrating systems. Powering execution.*
 
 SUTRA is a distributed workflow orchestration backend platform built with **Java 21**, **Spring Boot**, **Maven**, and **PostgreSQL** for defining, coordinating, and executing multi-step DAG workflows across concurrent worker instances.
@@ -29,9 +31,9 @@ SUTRA is built to solve these problems deliberately with PostgreSQL as the singl
 
 ---
 
-## Target Architecture (Milestone 1)
+## Architecture Overview
 
-SUTRA separates its pure contracts, orchestration core, control-plane API, and runnable worker process into four Maven modules:
+SUTRA separates its pure contracts, orchestration core, control-plane API, and runnable worker process into four Maven modules alongside the React/Three.js control-plane UI (`sutra-ui`):
 
 ```text
 sutra/
@@ -86,6 +88,7 @@ sutra/
 | `GET` | `/api/runs/{runId}/stream` | Stream real-time Server-Sent Events (`run-snapshot`) for an active run |
 | `POST` | `/api/tasks/{taskId}/retry` | Manually retry a terminal `FAILED` task and unblock eligible descendants |
 | `POST` | `/api/runs/{runId}/cancel` | Cooperatively cancel an active workflow run |
+| `POST` | `/api/runs/{runId}/compensate` | Trigger an idempotent reverse-order Saga compensation run |
 | `POST` | `/api/workflows/{workflowId}/schedules` | Register a recurring `CRON` or delayed workflow schedule |
 | `GET` | `/api/schedules` | List registered workflow schedules and misfire policies |
 | `GET` | `/api/schedules/{scheduleId}` | Inspect a schedule definition and next trigger state |
@@ -103,7 +106,7 @@ sutra/
 SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface supporting both interactive offline **Demo Simulation** (Diamond Flow, Retry Recovery, Failure Cascade + Manual Retry, Cancel Mid-Flight) and **Live API** polling against `sutra-api`:
 
 - **3D Isometric Topology Stage (Three.js PBR + Bloom):** Renders stepped beveled hardware pedestals (`RoundedBoxGeometry`), clearcoat acrylic shrouds, heatsink cooling fins, local status bounce lighting, `PMREMGenerator`/`RoomEnvironment` IBL reflections, and an `EffectComposer` + `UnrealBloomPass` + `ACESFilmicToneMapping` pipeline—plus a 1-click **Studio Light** / **Unreal Dark** viewport toggle.
-- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, live **Worker Fleet** status, **Cron** schedules, custom DAG registration, parameterized **Run Payload** submission, and operator **Retry** / **Cancel** actions via `sutra-api` SSE streaming.
+- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, live **Worker Fleet** status, **Cron** schedules, custom DAG registration, workflow archiving, parameterized **Run Payload** submission, server-side run status filtering, live **Outbox** flushing, **JSON** snapshot export, tenant/role auth configuration, operator **Retry** / **Cancel** / **Compensate Saga** actions via `sutra-api` SSE streaming, and viewport shortcuts (`Space` / `F` / `R` / `O` / `T`).
 
 ### Visual Direction & UI Concept Previews
 
@@ -124,6 +127,9 @@ docker compose --profile fullstack up -d --build
 
 # Optional: include Prometheus (http://localhost:9090) & pre-provisioned Grafana (http://localhost:3001)
 docker compose --profile fullstack --profile monitoring up -d --build
+
+# Optional: include Redis hot-read cache & Redpanda Kafka broker
+docker compose --profile fullstack --profile cache --profile eventing up -d --build
 ```
 
 - Visual Control Plane (`sutra-ui`): `http://localhost:3000`
@@ -163,7 +169,7 @@ k6 run benchmarks/k6/order-workflow-load.js
 kubectl apply -k deploy/k8s
 ```
 
-Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` on `sutra-api` to protect all `/api/**` routes with `X-Sutra-Api-Key` / `Authorization: Bearer <secret>` validation (returning RFC 9457 `401` JSON on invalid/missing keys).
+Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` (and/or `SUTRA_OIDC_HMAC_SECRET=<secret>` with `SUTRA_RBAC_ENABLED=true`) on `sutra-api` to protect all `/api/**` routes with `X-Sutra-Api-Key` / HS256 OIDC `Authorization: Bearer <jwt>`, role enforcement (`ADMIN`, `OPERATOR`, `VIEWER`), `X-Sutra-Tenant-Id` scoping, and W3C `traceparent` propagation. Control-plane roles can also be extracted selectively via `--spring.profiles.active=workflow-service`, `scheduler-service`, or `relay-service`.
 
 ---
 
@@ -187,7 +193,7 @@ Set `SUTRA_SECURITY_ENABLED=true` and `SUTRA_API_KEY=<secret>` on `sutra-api` to
 3. **Observability & Load Testing:** Micrometer Prometheus metrics (`/actuator/prometheus`), pre-provisioned Grafana dashboard, SSE `/api/runs/{runId}/stream`, and `k6` burst load benchmark
 4. **Security & Cloud Deployment:** Optional `X-Sutra-Api-Key` control-plane auth, multi-stage Dockerfiles, `fullstack` + `monitoring` Compose profiles, Kubernetes Kustomize manifests (`deploy/k8s`), and GitHub Actions CI
 
-### Future Horizons (v3+)
-- **Eventing & Sagas:** Apache Kafka `OutboxPublisher` sink, idempotent consumers, and Saga compensation steps
-- **Scale & Extraction:** Redis hot-read caching/coordination with benchmarks, and selective service extraction (`Workflow`, `Scheduler`, `Task/Worker`)
-- **Enterprise Operations:** OIDC/RBAC multi-tenancy and OpenTelemetry distributed trace propagation across API and worker spans
+### Milestone 3 — Eventing, Sagas, Scale & Enterprise Operations
+1. **Eventing & Sagas:** Apache Kafka `OutboxPublisher` sink (`sutra.outbox.kafka.enabled`), PostgreSQL-backed `IdempotentEventConsumer` (`processed_outbox_events`), and reverse-order Saga compensation DAG orchestration (`POST /api/runs/{runId}/compensate`)
+2. **Scale & Service Extraction:** Hot-read workflow definition cache (`InMemoryWorkflowDefinitionCache` + optional `RedisWorkflowDefinitionCache` via `sutra.cache.redis.enabled`) and selective Spring extraction profiles (`workflow-service`, `scheduler-service`, `relay-service`)
+3. **Enterprise Security & Distributed Tracing:** Optional HS256 OIDC JWT verification & RBAC role enforcement (`ADMIN`, `OPERATOR`, `VIEWER`), `X-Sutra-Tenant-Id` multi-tenant isolation, and W3C `traceparent` trace context propagation from HTTP edge into `sutra-worker` MDC logs

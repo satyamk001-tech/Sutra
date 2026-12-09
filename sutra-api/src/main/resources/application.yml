@@ -36,10 +36,25 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    redis:
+      enabled: ${SUTRA_CACHE_REDIS_ENABLED:false}
+  kafka:
+    bootstrap-servers: ${SUTRA_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  data:
+    redis:
+      host: ${SUTRA_REDIS_HOST:localhost}
+      port: ${SUTRA_REDIS_PORT:6379}
 
 sutra:
   bootstrap:
     seed-order-workflow: true
+  cache:
+    enabled: ${SUTRA_CACHE_ENABLED:true}
+    max-entries: 256
+    ttl: 10m
+    redis:
+      enabled: ${SUTRA_CACHE_REDIS_ENABLED:false}
   recovery:
     enabled: true
     sweep-interval: 5s
@@ -56,6 +71,14 @@ sutra:
       url: ${SUTRA_OUTBOX_WEBHOOK_URL:}
       timeout: 3s
       allow-private-network: false
+    kafka:
+      enabled: ${SUTRA_OUTBOX_KAFKA_ENABLED:false}
+      topic: ${SUTRA_OUTBOX_KAFKA_TOPIC:sutra.execution.events}
+      send-timeout: 3s
   security:
     enabled: false
     api-key: ${SUTRA_API_KEY:}
+    rbac-enabled: ${SUTRA_RBAC_ENABLED:false}
+    oidc:
+      hmac-secret: ${SUTRA_OIDC_HMAC_SECRET:}
+      issuer: ${SUTRA_OIDC_ISSUER:}

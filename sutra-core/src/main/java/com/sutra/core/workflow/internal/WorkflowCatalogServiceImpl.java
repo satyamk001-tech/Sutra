@@ -5,12 +5,14 @@ import com.sutra.contracts.model.WorkflowStatus;
 import com.sutra.core.workflow.DuplicateWorkflowVersionException;
 import com.sutra.core.workflow.RegisterWorkflowCommand;
 import com.sutra.core.workflow.WorkflowCatalogService;
+import com.sutra.core.workflow.WorkflowDefinitionCache;
 import com.sutra.core.workflow.WorkflowDefinitionView;
 import com.sutra.core.workflow.WorkflowEdgeDefinition;
 import com.sutra.core.workflow.WorkflowEdgeView;
 import com.sutra.core.workflow.WorkflowNotFoundException;
 import com.sutra.core.workflow.WorkflowStepDefinition;
 import com.sutra.core.workflow.WorkflowStepView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -34,17 +36,29 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
     private final WorkflowJpaRepository workflowJpaRepository;
     private final WorkflowDagValidator workflowDagValidator;
     private final Clock clock;
+    private final WorkflowDefinitionCache workflowDefinitionCache;
 
     public WorkflowCatalogServiceImpl(
             WorkflowJpaRepository workflowJpaRepository,
             WorkflowDagValidator workflowDagValidator,
             Clock clock
     ) {
+        this(workflowJpaRepository, workflowDagValidator, clock, null);
+    }
+
+    @Autowired
+    public WorkflowCatalogServiceImpl(
+            WorkflowJpaRepository workflowJpaRepository,
+            WorkflowDagValidator workflowDagValidator,
+            Clock clock,
+            WorkflowDefinitionCache workflowDefinitionCache
+    ) {
         this.workflowJpaRepository = Objects.requireNonNull(
                 workflowJpaRepository, "workflowJpaRepository must not be null");
         this.workflowDagValidator = Objects.requireNonNull(
                 workflowDagValidator, "workflowDagValidator must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.workflowDefinitionCache = workflowDefinitionCache;
     }
 
     @Override
@@ -85,6 +99,9 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
                     policy.timeoutSeconds()
             );
             stepEntity.setCreatedAt(now);
+            if (stepDef.compensationTaskType() != null && !stepDef.compensationTaskType().isBlank()) {
+                stepEntity.setCompensationTaskType(stepDef.compensationTaskType().trim());
+            }
             workflow.addStep(stepEntity);
             stepsByKey.put(stepKey, stepEntity);
         }
@@ -99,7 +116,11 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
 
         try {
             WorkflowEntity persisted = workflowJpaRepository.saveAndFlush(workflow);
-            return toView(persisted);
+            WorkflowDefinitionView view = toView(persisted);
+            if (workflowDefinitionCache != null) {
+                workflowDefinitionCache.put(view);
+            }
+            return view;
         } catch (DataIntegrityViolationException ex) {
             throw new DuplicateWorkflowVersionException(workflowName, resolvedVersion);
         }
@@ -109,9 +130,19 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
     @Transactional(readOnly = true)
     public WorkflowDefinitionView getWorkflow(UUID workflowId) {
         Objects.requireNonNull(workflowId, "workflowId must not be null");
-        return workflowJpaRepository.findWithGraphById(workflowId)
+        if (workflowDefinitionCache != null) {
+            var cached = workflowDefinitionCache.get(workflowId);
+            if (cached.isPresent()) {
+                return cached.get();
+            }
+        }
+        WorkflowDefinitionView view = workflowJpaRepository.findWithGraphById(workflowId)
                 .map(this::toView)
                 .orElseThrow(() -> new WorkflowNotFoundException(workflowId));
+        if (workflowDefinitionCache != null) {
+            workflowDefinitionCache.put(view);
+        }
+        return view;
     }
 
     @Override
@@ -148,7 +179,12 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
             entity.setUpdatedAt(clock.instant());
             entity = workflowJpaRepository.saveAndFlush(entity);
         }
-        return toView(entity);
+        WorkflowDefinitionView view = toView(entity);
+        if (workflowDefinitionCache != null) {
+            workflowDefinitionCache.evict(workflowId);
+            workflowDefinitionCache.put(view);
+        }
+        return view;
     }
 
     private WorkflowDefinitionView toView(WorkflowEntity entity) {
@@ -166,7 +202,8 @@ public class WorkflowCatalogServiceImpl implements WorkflowCatalogService {
                                 step.getBackoffMultiplier(),
                                 step.getTimeoutSeconds()
                         ),
-                        step.getCreatedAt()
+                        step.getCreatedAt(),
+                        step.getCompensationTaskType()
                 ))
                 .sorted(Comparator.comparing(WorkflowStepView::stepKey))
                 .toList();

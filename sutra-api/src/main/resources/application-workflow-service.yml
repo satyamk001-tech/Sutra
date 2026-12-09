@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: sutra-workflow-service
+
+sutra:
+  recovery:
+    enabled: false
+  scheduler:
+    enabled: false
+  outbox:
+    enabled: false
+  api:
+    modules:
+      workflows:
+        enabled: true
+      runs:
+        enabled: true
+      scheduler:
+        enabled: false
+      workers:
+        enabled: true
+      outbox:
+        enabled: false

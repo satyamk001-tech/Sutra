@@ -47,7 +47,8 @@ public record WorkflowResponse(
             String taskType,
             JsonNode defaultConfig,
             RetryPolicy retryPolicy,
-            Instant createdAt
+            Instant createdAt,
+            String compensationTaskType
     ) {
         public static StepResponse from(WorkflowStepView step) {
             return new StepResponse(
@@ -57,7 +58,8 @@ public record WorkflowResponse(
                     step.taskType(),
                     step.defaultConfig(),
                     step.retryPolicy(),
-                    step.createdAt()
+                    step.createdAt(),
+                    step.compensationTaskType()
             );
         }
     }

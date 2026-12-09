@@ -16,7 +16,9 @@ public record ClaimedTask(
         int maxAttempts,
         long fencingToken,
         Instant leaseExpiresAt,
-        int timeoutSeconds
+        int timeoutSeconds,
+        String tenantId,
+        String traceparent
 ) {
     public ClaimedTask {
         if (taskId == null) {
@@ -47,6 +49,7 @@ public record ClaimedTask(
         if (timeoutSeconds < 1) {
             throw new IllegalArgumentException("timeoutSeconds must be >= 1, got: " + timeoutSeconds);
         }
+        tenantId = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
     }
 
     public ClaimedTask(
@@ -61,6 +64,22 @@ public record ClaimedTask(
             Instant leaseExpiresAt
     ) {
         this(taskId, runId, stepKey, taskType, inputPayloadJson,
-                attemptNumber, maxAttempts, fencingToken, leaseExpiresAt, 300);
+                attemptNumber, maxAttempts, fencingToken, leaseExpiresAt, 300, "default", null);
+    }
+
+    public ClaimedTask(
+            UUID taskId,
+            UUID runId,
+            String stepKey,
+            String taskType,
+            String inputPayloadJson,
+            int attemptNumber,
+            int maxAttempts,
+            long fencingToken,
+            Instant leaseExpiresAt,
+            int timeoutSeconds
+    ) {
+        this(taskId, runId, stepKey, taskType, inputPayloadJson,
+                attemptNumber, maxAttempts, fencingToken, leaseExpiresAt, timeoutSeconds, "default", null);
     }
 }

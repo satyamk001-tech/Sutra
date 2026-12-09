@@ -16,6 +16,18 @@ public record WorkflowStepView(
         String taskType,
         JsonNode defaultConfig,
         RetryPolicy retryPolicy,
-        Instant createdAt
+        Instant createdAt,
+        String compensationTaskType
 ) {
+    public WorkflowStepView(
+            UUID id,
+            String stepKey,
+            String name,
+            String taskType,
+            JsonNode defaultConfig,
+            RetryPolicy retryPolicy,
+            Instant createdAt
+    ) {
+        this(id, stepKey, name, taskType, defaultConfig, retryPolicy, createdAt, null);
+    }
 }

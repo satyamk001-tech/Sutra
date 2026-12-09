@@ -387,4 +387,37 @@ class WorkflowRunControllerWebMvcTest {
                 .andExpect(jsonPath("$[0].status").value("FAILED"))
                 .andExpect(jsonPath("$[0].failureReason").value("Step fraud-check failed"));
     }
+
+    @Test
+    void launchesIdempotentSagaCompensationRunForFailedRun() throws Exception {
+        UUID origRunId = UUID.randomUUID();
+        UUID compRunId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-09T11:15:00Z");
+
+        when(workflowRunService.compensateRun(origRunId)).thenReturn(new StartWorkflowRunResult(
+                new WorkflowRunView(
+                        compRunId,
+                        UUID.randomUUID(),
+                        RunStatus.RUNNING,
+                        "COMPENSATION",
+                        "compensate:" + origRunId,
+                        jsonMapper.createObjectNode(),
+                        null,
+                        null,
+                        0L,
+                        now,
+                        now,
+                        null,
+                        null,
+                        List.of()
+                ),
+                true
+        ));
+
+        mockMvc.perform(post("/api/runs/{runId}/compensate", origRunId))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", "/api/runs/" + compRunId))
+                .andExpect(jsonPath("$.triggerType").value("COMPENSATION"))
+                .andExpect(jsonPath("$.idempotencyKey").value("compensate:" + origRunId));
+    }
 }

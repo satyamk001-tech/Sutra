@@ -24,9 +24,48 @@ public record WorkflowRunView(
         Instant startedAt,
         Instant completedAt,
         Instant cancelledAt,
-        List<TaskView> tasks
+        List<TaskView> tasks,
+        String tenantId,
+        String traceparent
 ) {
+    public WorkflowRunView(
+            UUID id,
+            UUID workflowId,
+            RunStatus status,
+            String triggerType,
+            String idempotencyKey,
+            JsonNode inputPayload,
+            JsonNode outputPayload,
+            String failureReason,
+            long version,
+            Instant createdAt,
+            Instant startedAt,
+            Instant completedAt,
+            Instant cancelledAt,
+            List<TaskView> tasks
+    ) {
+        this(
+                id,
+                workflowId,
+                status,
+                triggerType,
+                idempotencyKey,
+                inputPayload,
+                outputPayload,
+                failureReason,
+                version,
+                createdAt,
+                startedAt,
+                completedAt,
+                cancelledAt,
+                tasks,
+                "default",
+                null
+        );
+    }
+
     public WorkflowRunView {
         tasks = tasks != null ? List.copyOf(tasks) : List.of();
+        tenantId = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
     }
 }

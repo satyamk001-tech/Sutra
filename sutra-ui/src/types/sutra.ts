@@ -36,6 +36,7 @@ export interface WorkflowStepDto {
   defaultConfig: Record<string, unknown>;
   retryPolicy: RetryPolicy;
   createdAt: string;
+  compensationTaskType?: string | null;
 }
 
 export interface WorkflowEdgeDto {
@@ -113,6 +114,8 @@ export interface WorkflowRunResponse {
   completedAt: string | null;
   cancelledAt: string | null;
   tasks: TaskSummaryResponse[];
+  tenantId?: string;
+  traceparent?: string | null;
 }
 
 export interface ExecutionEventResponse {

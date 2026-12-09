@@ -64,6 +64,9 @@ public class WorkflowStepEntity {
     @Column(name = "timeout_seconds", nullable = false)
     private int timeoutSeconds = 300;
 
+    @Column(name = "compensation_task_type", length = 120)
+    private String compensationTaskType;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -179,6 +182,14 @@ public class WorkflowStepEntity {
 
     public void setTimeoutSeconds(int timeoutSeconds) {
         this.timeoutSeconds = timeoutSeconds;
+    }
+
+    public String getCompensationTaskType() {
+        return compensationTaskType;
+    }
+
+    public void setCompensationTaskType(String compensationTaskType) {
+        this.compensationTaskType = compensationTaskType;
     }
 
     public Instant getCreatedAt() {

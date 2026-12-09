@@ -1,5 +1,6 @@
 package com.sutra.api.run;
 
+import com.sutra.api.web.TenantAndTraceContext;
 import com.sutra.contracts.model.RunStatus;
 import com.sutra.core.eventsaudit.ExecutionAuditQueryService;
 import com.sutra.core.taskengine.StartWorkflowRunCommand;
@@ -11,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * REST endpoints for instantiating workflow runs and inspecting run, task, and audit state.
  */
 @RestController
+@ConditionalOnProperty(prefix = "sutra.api.modules.runs", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Tag(name = "Workflow Runs", description = "Start, stream, inspect, retry, and cancel workflow runs")
 public class WorkflowRunController implements DisposableBean {
 
@@ -60,19 +63,24 @@ public class WorkflowRunController implements DisposableBean {
     }
 
     @GetMapping("/api/runs")
-    @Operation(summary = "List recent workflow runs with optional status and workflowId filters")
+    @Operation(summary = "List recent workflow runs with optional status, workflowId, and tenantId filters")
     public ResponseEntity<List<WorkflowRunResponse>> listRuns(
             @RequestParam(name = "limit", defaultValue = "25") int limit,
             @RequestParam(name = "status", required = false) RunStatus status,
-            @RequestParam(name = "workflowId", required = false) UUID workflowId
+            @RequestParam(name = "workflowId", required = false) UUID workflowId,
+            @RequestParam(name = "tenantId", required = false) String tenantId
     ) {
-        List<WorkflowRunResponse> runs = workflowRunService.listRecentRuns(limit, status, workflowId).stream()
+        List<WorkflowRunView> matched = (tenantId != null && !tenantId.isBlank())
+                ? workflowRunService.listRecentRuns(limit, status, workflowId, tenantId.trim())
+                : workflowRunService.listRecentRuns(limit, status, workflowId);
+        List<WorkflowRunResponse> runs = matched.stream()
                 .map(WorkflowRunResponse::from)
                 .toList();
         return ResponseEntity.ok(runs);
     }
 
     @PostMapping("/api/workflows/{workflowId}/runs")
+    @Operation(summary = "Start a workflow run from an ACTIVE definition (supports Idempotency-Key)")
     public ResponseEntity<WorkflowRunResponse> startRun(
             @PathVariable UUID workflowId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -82,7 +90,9 @@ public class WorkflowRunController implements DisposableBean {
                 workflowId,
                 request != null ? request.triggerType() : null,
                 idempotencyKey,
-                request != null ? request.inputPayload() : null
+                request != null ? request.inputPayload() : null,
+                TenantAndTraceContext.currentTenantId(),
+                TenantAndTraceContext.currentTraceparent()
         );
         StartWorkflowRunResult result = workflowRunService.startRun(command);
         WorkflowRunResponse body = WorkflowRunResponse.from(result.run());
@@ -123,9 +133,22 @@ public class WorkflowRunController implements DisposableBean {
     }
 
     @PostMapping("/api/runs/{runId}/cancel")
+    @Operation(summary = "Cooperatively cancel an active workflow run")
     public ResponseEntity<WorkflowRunResponse> cancelRun(@PathVariable UUID runId) {
         WorkflowRunView cancelled = workflowRunService.cancelRun(runId);
         return ResponseEntity.ok(WorkflowRunResponse.from(cancelled));
+    }
+
+    @PostMapping("/api/runs/{runId}/compensate")
+    @Operation(summary = "Launch an idempotent reverse-order Saga compensation run for a failed or cancelled run")
+    public ResponseEntity<WorkflowRunResponse> compensateRun(@PathVariable UUID runId) {
+        StartWorkflowRunResult result = workflowRunService.compensateRun(runId);
+        WorkflowRunResponse body = WorkflowRunResponse.from(result.run());
+        URI location = URI.create("/api/runs/" + body.id());
+        if (result.created()) {
+            return ResponseEntity.created(location).body(body);
+        }
+        return ResponseEntity.ok().location(location).body(body);
     }
 
     @GetMapping(path = "/api/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

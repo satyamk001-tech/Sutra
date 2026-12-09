@@ -33,6 +33,13 @@ public interface WorkflowRunService {
     }
 
     /**
+     * Lists recent workflow runs ordered newest-first, optionally filtered by status, workflow id, and tenant id.
+     */
+    default List<WorkflowRunView> listRecentRuns(int limit, RunStatus status, UUID workflowId, String tenantId) {
+        return listRecentRuns(limit, status, workflowId);
+    }
+
+    /**
      * Retrieves all materialized tasks belonging to the specified workflow run.
      */
     List<TaskView> listTasksForRun(UUID runId);
@@ -48,4 +55,13 @@ public interface WorkflowRunService {
      * running tasks to abort on heartbeat renewal.
      */
     WorkflowRunView cancelRun(UUID runId);
+
+    /**
+     * Triggers an idempotent Saga compensation run for a terminal {@code FAILED} or {@code CANCELLED} run
+     * by scheduling compensation tasks in reverse order for all {@code SUCCEEDED} steps declaring
+     * a {@code compensationTaskType}.
+     */
+    default StartWorkflowRunResult compensateRun(UUID runId) {
+        throw new UnsupportedOperationException("compensateRun is not implemented");
+    }
 }

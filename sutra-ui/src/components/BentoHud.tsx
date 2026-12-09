@@ -68,6 +68,7 @@ interface BentoHudProps {
   ) => Promise<void> | void;
   onRetryTask: (taskId: string) => void;
   onCancelRun: () => void;
+  onCompensateRun: () => void;
   onResetCamera: () => void;
   onFocusSelectedNode: () => void;
   autoOrbit: boolean;
@@ -130,6 +131,7 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   onStartRun,
   onRetryTask,
   onCancelRun,
+  onCompensateRun,
   onResetCamera,
   onFocusSelectedNode,
   autoOrbit,
@@ -185,6 +187,12 @@ export const BentoHud: React.FC<BentoHudProps> = ({
   const [apiKeyDraft, setApiKeyDraft] = useState(() =>
     typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_api_key') ?? '') : ''
   );
+  const [tenantIdDraft, setTenantIdDraft] = useState(() =>
+    typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_tenant_id') ?? '') : ''
+  );
+  const [roleDraft, setRoleDraft] = useState(() =>
+    typeof window !== 'undefined' ? (window.localStorage.getItem('sutra_role') ?? '') : ''
+  );
   const [relayingOutbox, setRelayingOutbox] = useState(false);
   const [outboxNotice, setOutboxNotice] = useState<string | null>(null);
 
@@ -230,6 +238,18 @@ export const BentoHud: React.FC<BentoHudProps> = ({
         window.localStorage.setItem('sutra_api_key', trimmed);
       } else {
         window.localStorage.removeItem('sutra_api_key');
+      }
+      const trimmedTenant = tenantIdDraft.trim();
+      if (trimmedTenant) {
+        window.localStorage.setItem('sutra_tenant_id', trimmedTenant);
+      } else {
+        window.localStorage.removeItem('sutra_tenant_id');
+      }
+      const trimmedRole = roleDraft.trim();
+      if (trimmedRole) {
+        window.localStorage.setItem('sutra_role', trimmedRole);
+      } else {
+        window.localStorage.removeItem('sutra_role');
       }
     }
     setShowKeyModal(false);
@@ -823,6 +843,17 @@ export const BentoHud: React.FC<BentoHudProps> = ({
           <XCircle size={14} /> Cancel Run
         </button>
 
+        {mode === 'live' && (run.status === 'FAILED' || run.status === 'CANCELLED') && (
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={onCompensateRun}
+            title="Launch reverse-order Saga compensation run for SUCCEEDED steps"
+          >
+            <RotateCcw size={14} /> Compensate Saga
+          </button>
+        )}
+
         <button type="button" className="pill-btn" onClick={onResetCamera} title="Reset Camera">
           <Compass size={14} />
         </button>
@@ -1007,7 +1038,14 @@ export const BentoHud: React.FC<BentoHudProps> = ({
                         ? selectedTask.inputPayload
                         : payloadTab === 'output'
                           ? (selectedTask.outputPayload ?? { status: 'pending' })
-                          : (run.outputPayload ?? { runStatus: run.status, input: run.inputPayload }),
+                          : {
+                              runStatus: run.status,
+                              triggerType: run.triggerType,
+                              tenantId: run.tenantId ?? 'default',
+                              traceparent: run.traceparent ?? null,
+                              input: run.inputPayload,
+                              output: run.outputPayload,
+                            },
                       null,
                       2
                     )}
@@ -1612,8 +1650,8 @@ export const BentoHud: React.FC<BentoHudProps> = ({
             </div>
 
             <div className="node-tag-meta">
-              Sent as <code>X-Sutra-Api-Key</code> when <code>SUTRA_SECURITY_ENABLED=true</code>.
-              Leave blank to clear.
+              Sent as <code>X-Sutra-Api-Key</code>, <code>X-Sutra-Tenant-Id</code>, and{' '}
+              <code>X-Sutra-Role</code> when enterprise security/RBAC is enabled.
             </div>
 
             <input
@@ -1621,8 +1659,28 @@ export const BentoHud: React.FC<BentoHudProps> = ({
               className="live-select"
               value={apiKeyDraft}
               onChange={(e) => setApiKeyDraft(e.target.value)}
-              placeholder="Enter X-Sutra-Api-Key secret"
+              placeholder="X-Sutra-Api-Key or Bearer JWT"
             />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: '8px' }}>
+              <input
+                type="text"
+                className="live-select"
+                value={tenantIdDraft}
+                onChange={(e) => setTenantIdDraft(e.target.value)}
+                placeholder="Tenant ID (default)"
+              />
+              <select
+                className="live-select"
+                value={roleDraft}
+                onChange={(e) => setRoleDraft(e.target.value)}
+                aria-label="RBAC Role"
+              >
+                <option value="">Role: Auto</option>
+                <option value="ADMIN">ADMIN</option>
+                <option value="OPERATOR">OPERATOR</option>
+                <option value="VIEWER">VIEWER</option>
+              </select>
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button
