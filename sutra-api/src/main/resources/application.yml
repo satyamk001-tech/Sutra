@@ -42,3 +42,6 @@ sutra:
     enabled: true
     sweep-interval: 5s
     worker-stale-threshold: 30s
+  scheduler:
+    enabled: true
+    poll-interval: 2s

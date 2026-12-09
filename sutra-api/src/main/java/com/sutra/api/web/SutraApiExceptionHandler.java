@@ -1,5 +1,7 @@
 package com.sutra.api.web;
 
+import com.sutra.core.scheduler.InvalidScheduleException;
+import com.sutra.core.scheduler.ScheduleNotFoundException;
 import com.sutra.core.taskengine.InvalidRunStateException;
 import com.sutra.core.taskengine.InvalidTaskStateException;
 import com.sutra.core.taskengine.TaskNotFoundException;
@@ -53,6 +55,23 @@ public class SutraApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setType(URI.create("urn:sutra:problem:workflow-not-found"));
         problem.setTitle("Workflow not found");
         problem.setProperty("workflowId", ex.getWorkflowId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(ScheduleNotFoundException.class)
+    ProblemDetail handleScheduleNotFound(ScheduleNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:schedule-not-found"));
+        problem.setTitle("Workflow schedule not found");
+        problem.setProperty("scheduleId", ex.getScheduleId().toString());
+        return problem;
+    }
+
+    @ExceptionHandler(InvalidScheduleException.class)
+    ProblemDetail handleInvalidSchedule(InvalidScheduleException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        problem.setType(URI.create("urn:sutra:problem:invalid-schedule"));
+        problem.setTitle("Invalid workflow schedule");
         return problem;
     }
 
