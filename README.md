@@ -26,7 +26,7 @@ SUTRA is built to solve these problems deliberately with PostgreSQL as the singl
 
 - **PostgreSQL as Source of Truth:** All workflow definitions, runs, task states, leases, and execution history live in PostgreSQL. External caches are never the sole store for critical work.
 - **At-Least-Once Delivery + Idempotent Execution:** Because a worker can complete an external side effect and crash before acknowledging, SUTRA enforces bounded retries, monotonic lease fencing tokens, and deterministic `(runId, taskId)` idempotency tokens rather than claiming impossible "exactly-once" external side effects.
-- **Modular Monolith Before Microservices:** Starts with clean internal module boundaries (`workflow`, `taskengine`, `workermanagement`, `eventsaudit`) and a separate runnable worker process sharing PostgreSQL, keeping early focus on orchestration correctness and crash recovery rather than deployment boilerplate.
+- **Modular Monolith Before Microservices:** Starts with six enforced Spring Modulith boundaries (`common`, `workflow`, `taskengine`, `workermanagement`, `eventsaudit`, `scheduler`) and a separate runnable worker process sharing PostgreSQL, keeping early focus on orchestration correctness and crash recovery rather than deployment boilerplate.
 - **No Long-Lived DB Locks During Work:** Workers claim tasks in short transactions, release database connections immediately, execute handlers outside transactions, renew leases via heartbeats, and acknowledge results with fencing checks.
 
 ---
@@ -38,8 +38,8 @@ SUTRA separates its pure contracts, orchestration core, control-plane API, and r
 ```text
 sutra/
 ├── sutra-contracts   # Pure Java 21 domain contracts, status enums, RetryPolicy, TaskHandler SPI
-├── sutra-core        # Orchestration engine (workflow, taskengine, workermanagement, eventsaudit)
-├── sutra-api         # Spring Boot REST API, Flyway schema migrations, Swagger UI, lease/worker reapers
+├── sutra-core        # Orchestration engine (common, workflow, taskengine, workermanagement, eventsaudit, scheduler) & V1–V8 SQL migrations
+├── sutra-api         # Spring Boot REST API (/api/v1), Spring Security + JWT auth, RateLimitFilter, Swagger UI, lease/worker reapers
 ├── sutra-worker      # Standalone non-web worker process: polling, heartbeats, handler execution
 └── sutra-ui          # React + TypeScript + Three.js isometric DAG control plane & frosted bento HUD
 ```
@@ -52,7 +52,8 @@ sutra/
 - **Fenced Heartbeats & Crash Recovery:** Active workers extend `lease_expires_at` via PostgreSQL `clock_timestamp()` under `fencing_token` checks (`StaleLeaseException` on mismatch), while `sutra-api` sweepers reclaim expired leases from crashed workers.
 - **Fan-In Joins & JSONB Dataflow:** Diamond joins unlock downstream tasks atomically under `READ COMMITTED` global lock ordering and merge completed parent outputs into child `input_payload`.
 - **Built-In Task Handlers & Auto-Bootstrap:** Ships `order-workflow` domain handlers (`payment.validate`, `inventory.reserve`, `fraud.check`, `shipping.arrange`, `notification.send`), generic pipeline utilities (`noop.echo`, `delay.wait`, SSRF-guarded `http.webhook`), and startup catalog seeding when empty.
-- **Retries, Failure Cascade & Cooperative Cancellation:** Failed tasks follow bounded `FIXED` / `EXPONENTIAL` backoff (`RETRY_SCHEDULED`), mark unreachable descendants `UPSTREAM_FAILED` on terminal failure, support manual operator retry, and respond to cooperative cancellation signals via heartbeats.
+- **Retries, Failure Cascade & Cooperative Cancellation:** Failed tasks follow bounded `FIXED` / `EXPONENTIAL` backoff (`RETRY_SCHEDULED`), mark unreachable descendants `UPSTREAM_FAILED` on terminal failure, support manual operator retry and dead-letter inspection, and respond to cooperative cancellation signals via heartbeats.
+- **Enterprise Auth, Rate Limiting & SSRF/IDOR Defense:** Supports Spring Security stateless `SecurityFilterChain`, `BCryptPasswordEncoder(12)`, `/api/v1/auth/*` (5-attempt lockout, refresh-token rotation + replay-family revocation, dual-key JWT rotation), per-`(tenant, ip)` token-bucket `RateLimitFilter` (`429`), strict cross-tenant ownership + tenant-scoped `Idempotency-Key` isolation (`V8`), and `OutboundUrlValidator` (blocking loopback, RFC1918, link-local, IPv6 ULA, CGNAT, redirects, and >64 KiB webhook responses).
 
 ---
 
@@ -61,14 +62,19 @@ sutra/
 | Area | Choice | Purpose |
 |------|--------|---------|
 | Language | Java 21 LTS | Records, concurrency primitives, long-term support runtime |
-| Framework | Spring Boot 4.2 | WebMVC REST APIs, DI, scheduling, Actuator health probes |
+| Framework | Spring Boot 4.2 | WebMVC REST APIs (`/api/**`, `/api/v1/**`), SSE, Scheduling, Actuator probes |
+| Security | Spring Security, BCrypt, HS256 JWT | Password hashing (`BCryptPasswordEncoder(12)`), refresh rotation, RBAC, token-bucket `429` throttling |
 | Build | Apache Maven (multi-module) | Module isolation across contracts, core, API, and worker |
 | Database | PostgreSQL 18 | Transactional DAG state, `FOR NO KEY UPDATE SKIP LOCKED`, `JSONB`, partial indexes |
-| Migrations | Flyway | Versioned SQL DDL migrations owned by `sutra-api` |
+| Migrations | Flyway (`V1`–`V8`) | Versioned SQL DDL in `sutra-core` executed on startup by `sutra-api` |
 | Persistence | Spring Data JPA + Spring `JdbcClient` | JPA for workflow definitions; `JdbcClient` + `TransactionTemplate` for atomic queue/lease SQL |
-| API Docs | Springdoc OpenAPI (Swagger UI) | Interactive REST API documentation |
-| Local Infra | Docker Compose | Reproducible local PostgreSQL 18 runtime |
-| Testing | JUnit, Mockito, Testcontainers, Awaitility | Unit, concurrency, diamond fan-in, and real crash-recovery tests |
+| Caching & Eventing | Redis & Apache Kafka / Redpanda | Optional distributed hot-read workflow cache and transactional outbox event streaming |
+| Frontend UI | React 19, TypeScript, Three.js, Vite | 3D isometric DAG visualizer + frosted bento HUD served via non-root `nginx-unprivileged` |
+| Monitoring | Micrometer, Prometheus, Grafana | JVM, Hikari, outbox, worker, and throughput telemetry dashboards |
+| API Docs | Springdoc OpenAPI (Swagger UI) | Interactive REST API documentation (`ADMIN`-protected when security is enabled) |
+| Local Infra | Docker Compose & Kustomize | Hardened local compose stack and non-root Kubernetes manifests (`deploy/k8s`) |
+| Testing & Load | JUnit 5, Mockito, Testcontainers, ArchUnit, k6 | Unit, WebMvc security, Spring Modulith, real crash-recovery, and `k6` burst tests |
+| CI & Supply Chain | GitHub Actions, Gitleaks, Trivy | SHA-pinned CI workflows, secret-history scanning, and `CRITICAL` CVE checks |
 
 ---
 
@@ -116,7 +122,7 @@ All REST resources support both `/api/**` and versioned `/api/v1/**` route prefi
 SUTRA includes a **React + TypeScript + Three.js** visual control plane (`sutra-ui`) built around a two-layer hybrid interface supporting both interactive offline **Demo Simulation** (Diamond Flow, Retry Recovery, Failure Cascade + Manual Retry, Cancel Mid-Flight) and **Live API** polling against `sutra-api`:
 
 - **3D Isometric Topology Stage (Three.js PBR + Bloom):** Renders stepped beveled hardware pedestals (`RoundedBoxGeometry`), clearcoat acrylic shrouds, heatsink cooling fins, local status bounce lighting, `PMREMGenerator`/`RoomEnvironment` IBL reflections, and an `EffectComposer` + `UnrealBloomPass` + `ACESFilmicToneMapping` pipeline—plus a 1-click **Studio Light** / **Unreal Dark** viewport toggle.
-- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, live **Worker Fleet** status, **Cron** schedules, custom DAG registration, workflow archiving, parameterized **Run Payload** submission, server-side run status filtering, live **Outbox** flushing, **JSON** snapshot export, tenant/role auth configuration, operator **Retry** / **Cancel** / **Compensate Saga** actions via `sutra-api` SSE streaming, and viewport shortcuts (`Space` / `F` / `R` / `O` / `T`).
+- **Tactile Frosted Bento HUD (HTML/CSS Overlay):** Pairs frosted white and cobalt-accented telemetry tiles directly over the WebGL stage for inspecting `TaskStatus`, `fencing_token` attempts, JSON payloads, `execution_events` timelines, live **Worker Fleet** status, **Cron** schedules, custom DAG registration, workflow archiving, parameterized **Run Payload** submission, server-side run status filtering, live **Outbox** flushing, **JSON** snapshot export, `/api/v1/auth/login` JWT sign-in (`X-Sutra-Api-Key` / `Bearer` + `X-Sutra-Tenant-Id`), operator **Retry** / **Cancel** / **Compensate Saga** actions via `sutra-api` SSE streaming, and viewport shortcuts (`Space` / `F` / `R` / `O` / `T`).
 
 ### Visual Direction & UI Concept Previews
 
@@ -142,11 +148,11 @@ docker compose --profile fullstack --profile monitoring up -d --build
 docker compose --profile fullstack --profile cache --profile eventing up -d --build
 ```
 
-- Visual Control Plane (`sutra-ui`): `http://localhost:3000`
-- REST API & Swagger UI (`sutra-api`): `http://localhost:8080/swagger-ui.html`
-- Prometheus Scrape Endpoint: `http://localhost:8080/actuator/prometheus`
+- Visual Control Plane (`sutra-ui`): `http://localhost:3000` (unprivileged non-root nginx on container port `8080`, overrideable via `SUTRA_UI_HOST_PORT`)
+- REST API & Swagger UI (`sutra-api`): `http://localhost:8080/swagger-ui.html` (override host port via `SUTRA_API_HOST_PORT`, DB port via `POSTGRES_HOST_PORT`)
+- Prometheus Scrape Endpoint: `http://localhost:8080/actuator/prometheus` (requires `ADMIN` auth when `SUTRA_SECURITY_ENABLED=true`; blocked at `sutra-ui` edge proxy)
 - Prometheus UI (`monitoring` profile): `http://localhost:9090`
-- Grafana Dashboard (`monitoring` profile, `admin` / `sutra_dev_password`): `http://localhost:3001`
+- Grafana Dashboard (`monitoring` profile, `admin` / `${GRAFANA_ADMIN_PASSWORD:-sutra_dev_password}`): `http://localhost:3001`
 
 ### Option B: Local Development Mode
 
@@ -216,3 +222,8 @@ kubectl apply -k deploy/k8s
 1. **Eventing & Sagas:** Apache Kafka `OutboxPublisher` sink (`sutra.outbox.kafka.enabled`), PostgreSQL-backed `IdempotentEventConsumer` (`processed_outbox_events`), and reverse-order Saga compensation DAG orchestration (`POST /api/runs/{runId}/compensate`)
 2. **Scale & Service Extraction:** Hot-read workflow definition cache (`InMemoryWorkflowDefinitionCache` + optional `RedisWorkflowDefinitionCache` via `sutra.cache.redis.enabled`) and selective Spring extraction profiles (`workflow-service`, `scheduler-service`, `relay-service`)
 3. **Enterprise Security & Distributed Tracing:** Optional HS256 OIDC JWT verification & RBAC role enforcement (`ADMIN`, `OPERATOR`, `VIEWER`), `X-Sutra-Tenant-Id` multi-tenant isolation, and W3C `traceparent` trace context propagation from HTTP edge into `sutra-worker` MDC logs
+
+### Milestone 4 — Application, Container & Supply-Chain Security Hardening
+1. **SSRF, Tenant Isolation & Idempotency Scoping:** Hardened outbound webhooks (`OutboundUrlValidator` blocking private/ULA/CGNAT/loopback/metadata ranges + DNS IP pinning + `64 KiB` streaming cap), eliminated client-spoofed `X-Sutra-Role` elevation, enforced cross-tenant ownership checks (`*ForTenant`), and scoped `Idempotency-Key` uniqueness per `(tenant_id, workflow_id, idempotency_key)` (`V8`) alongside outbox DLQ inspection/replay (`V6`).
+2. **Spring Security, Auth Lifecycle & API Resilience:** Integrated stateless `SecurityFilterChain`, `BCryptPasswordEncoder(12)`, `/api/v1/auth/{register,login,refresh,logout}` with 5-attempt lockout + refresh rotation + reuse revocation, dual-key JWT rotation, token-bucket `RateLimitFilter` (`429`), bounded Tomcat limits, workflow `PATCH`/`DELETE` + `/paged` APIs, `/api/v1/tasks/dead-letter`, and sanitized `500` `ProblemDetail` errors.
+3. **Containers, Kubernetes & CI/CD Security:** Migrated `sutra-ui` to `nginxinc/nginx-unprivileged:1.27-alpine` with strict CSP/security headers, applied `cap_drop: ALL` / `readOnlyRootFilesystem` / non-root UIDs across Compose and Kustomize, removed inline K8s `Secret` literals, added fail-closed `SecurityStartupValidator`, prepared least-privilege DB roles (`V7` + `deploy/postgres/init-least-privilege-roles.sql`), and enabled SHA-pinned CI with `Gitleaks` + `Trivy` scans. See [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md).
