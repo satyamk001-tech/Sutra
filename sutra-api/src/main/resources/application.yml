@@ -41,10 +41,15 @@ management:
       enabled: ${SUTRA_CACHE_REDIS_ENABLED:false}
   kafka:
     bootstrap-servers: ${SUTRA_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    security:
+      protocol: ${SUTRA_KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
   data:
     redis:
       host: ${SUTRA_REDIS_HOST:localhost}
       port: ${SUTRA_REDIS_PORT:6379}
+      password: ${SUTRA_REDIS_PASSWORD:}
+      ssl:
+        enabled: ${SUTRA_REDIS_SSL_ENABLED:false}
 
 sutra:
   bootstrap:

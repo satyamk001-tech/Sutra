@@ -2,6 +2,22 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 
 const BASE_URL = __ENV.SUTRA_API_URL || 'http://localhost:8080';
+const API_KEY = __ENV.SUTRA_API_KEY || '';
+const BEARER_TOKEN = __ENV.SUTRA_BEARER_TOKEN || '';
+const TENANT_ID = __ENV.SUTRA_TENANT_ID || '';
+
+function buildHeaders(extra) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (BEARER_TOKEN) {
+    headers.Authorization = `Bearer ${BEARER_TOKEN}`;
+  } else if (API_KEY) {
+    headers['X-Sutra-Api-Key'] = API_KEY;
+  }
+  if (TENANT_ID) {
+    headers['X-Sutra-Tenant-Id'] = TENANT_ID;
+  }
+  return Object.assign(headers, extra || {});
+}
 
 export const options = {
   scenarios: {
@@ -22,7 +38,7 @@ export const options = {
 };
 
 export function setup() {
-  const listRes = http.get(`${BASE_URL}/api/workflows?limit=25`);
+  const listRes = http.get(`${BASE_URL}/api/v1/workflows?limit=25`, { headers: buildHeaders() });
   check(listRes, { 'workflows list reachable': (r) => r.status === 200 });
 
   const existing = JSON.parse(listRes.body);
@@ -50,8 +66,8 @@ export function setup() {
     ],
   });
 
-  const createRes = http.post(`${BASE_URL}/api/workflows`, createPayload, {
-    headers: { 'Content-Type': 'application/json' },
+  const createRes = http.post(`${BASE_URL}/api/v1/workflows`, createPayload, {
+    headers: buildHeaders(),
   });
   check(createRes, { 'workflow registered (201)': (r) => r.status === 201 });
   return { workflowId: JSON.parse(createRes.body).id };
@@ -65,20 +81,17 @@ export default function (data) {
   });
 
   const startRes = http.post(
-    `${BASE_URL}/api/workflows/${data.workflowId}/runs`,
+    `${BASE_URL}/api/v1/workflows/${data.workflowId}/runs`,
     runBody,
     {
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idemKey,
-      },
+      headers: buildHeaders({ 'Idempotency-Key': idemKey }),
     }
   );
   check(startRes, { 'run started (201)': (r) => r.status === 201 });
 
   const runId = JSON.parse(startRes.body).id;
   if (runId) {
-    const getRes = http.get(`${BASE_URL}/api/runs/${runId}`);
+    const getRes = http.get(`${BASE_URL}/api/v1/runs/${runId}`, { headers: buildHeaders() });
     check(getRes, { 'run readable (200)': (r) => r.status === 200 });
   }
   sleep(0.2);
