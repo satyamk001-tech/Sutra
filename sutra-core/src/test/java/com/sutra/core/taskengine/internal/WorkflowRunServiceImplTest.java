@@ -213,7 +213,7 @@ class WorkflowRunServiceImplTest {
         );
 
         when(workflowCatalogService.getWorkflow(workflowId)).thenReturn(workflow);
-        when(jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey(workflowId, "idem-abc"))
+        when(jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey("default", workflowId, "idem-abc"))
                 .thenReturn(Optional.of(existingRun));
 
         StartWorkflowRunResult result = service.startRun(
@@ -248,7 +248,7 @@ class WorkflowRunServiceImplTest {
         );
 
         when(workflowCatalogService.getWorkflow(workflowId)).thenReturn(workflow);
-        when(jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey(workflowId, "race-key"))
+        when(jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey("default", workflowId, "race-key"))
                 .thenReturn(Optional.empty())
                 .thenReturn(Optional.of(canonicalRun));
         doThrow(new DataIntegrityViolationException("uq_workflow_runs_idempotency"))
@@ -482,6 +482,22 @@ class WorkflowRunServiceImplTest {
         assertThatThrownBy(() -> service.manualRetryTaskForTenant(taskId, "tenant-b"))
                 .isInstanceOf(com.sutra.core.taskengine.TaskNotFoundException.class);
         verify(jdbcTaskDispatchDao, never()).resetFailedTaskForManualRetry(taskId);
+    }
+
+    @Test
+    void scopesIdempotencyLookupByTenantId() {
+        UUID workflowId = UUID.randomUUID();
+        WorkflowDefinitionView workflow = singleStepWorkflow(workflowId, WorkflowStatus.ACTIVE);
+        when(workflowCatalogService.getWorkflow(workflowId)).thenReturn(workflow);
+        when(jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey("tenant-b", workflowId, "shared-key"))
+                .thenReturn(Optional.empty());
+
+        StartWorkflowRunResult result = service.startRun(new StartWorkflowRunCommand(
+                workflowId, "API", "shared-key", jsonMapper.createObjectNode(), "tenant-b", null));
+
+        assertThat(result.created()).isTrue();
+        assertThat(result.run().tenantId()).isEqualTo("tenant-b");
+        verify(jdbcWorkflowRunDao).findRunByWorkflowAndIdempotencyKey("tenant-b", workflowId, "shared-key");
     }
 
     private WorkflowDefinitionView singleStepWorkflow(UUID workflowId, WorkflowStatus status) {

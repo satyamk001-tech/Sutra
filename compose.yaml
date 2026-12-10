@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: sutra
       POSTGRES_PASSWORD: sutra_dev_password
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -34,7 +34,7 @@ services:
       SPRING_DATASOURCE_USERNAME: sutra
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-sutra_dev_password}
     ports:
-      - "8080:8080"
+      - "${SUTRA_API_HOST_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,7 +82,7 @@ services:
       - /var/run
     mem_limit: 128m
     ports:
-      - "3000:8080"
+      - "${SUTRA_UI_HOST_PORT:-3000}:8080"
     depends_on:
       sutra-api:
         condition: service_healthy

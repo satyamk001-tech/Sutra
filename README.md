@@ -169,8 +169,10 @@ To run unit, WebMvc, ArchUnit, and Spring Modulith tests (no Docker required), t
 ```bash
 ./mvnw -B test       # Unit, WebMvc, ArchUnit, Spring Modulith tests
 ./mvnw -B verify     # Full build + Testcontainers PostgreSQL 18 integration tests
-k6 run benchmarks/k6/order-workflow-load.js
+docker run --rm --network sutra_default -v "${PWD}/benchmarks/k6:/scripts:ro" -e SUTRA_API_URL=http://sutra-api:8080 -e SUTRA_MULTI_TENANT=1 grafana/k6:latest run /scripts/order-workflow-load.js
 ```
+
+**Measured `k6` Baseline** (Docker Compose `postgres` + `sutra-api` + `sutra-worker`, 60s ramp up to 25 multi-tenant VUs on `order-workflow`): **7,199 HTTP requests (`119.51 req/s`)** — **3,599 5-step diamond runs started + queried (`59.75 runs/s`)**, **0.00% failure rate (`7,199/7,199` checks passed)**, **`9.08 ms` avg** latency, **`18.59 ms` P95** latency (`< 500 ms` threshold). Under single-tenant overload (`~98 req/s` from one client IP), `RateLimitFilter` enforces the `50 req/s` (`200` burst) token-bucket cap cleanly with HTTP `429 Too Many Requests` (`0` server `5xx` errors).
 
 ### Option C: Kubernetes (Kustomize) & Enterprise Security
 

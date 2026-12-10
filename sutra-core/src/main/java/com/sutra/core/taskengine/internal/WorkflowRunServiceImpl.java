@@ -93,7 +93,8 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
         }
 
         if (command.idempotencyKey() != null) {
-            Optional<WorkflowRunView> existing = findIdempotentRun(workflow.id(), command.idempotencyKey());
+            Optional<WorkflowRunView> existing = findIdempotentRun(
+                    command.tenantId(), workflow.id(), command.idempotencyKey());
             if (existing.isPresent()) {
                 return new StartWorkflowRunResult(existing.get(), false);
             }
@@ -108,7 +109,8 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
             return new StartWorkflowRunResult(created, true);
         } catch (DataIntegrityViolationException ex) {
             if (command.idempotencyKey() != null) {
-                Optional<WorkflowRunView> existing = findIdempotentRun(workflow.id(), command.idempotencyKey());
+                Optional<WorkflowRunView> existing = findIdempotentRun(
+                        command.tenantId(), workflow.id(), command.idempotencyKey());
                 if (existing.isPresent()) {
                     return new StartWorkflowRunResult(existing.get(), false);
                 }
@@ -542,9 +544,9 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
         return reverted;
     }
 
-    private Optional<WorkflowRunView> findIdempotentRun(UUID workflowId, String idempotencyKey) {
+    private Optional<WorkflowRunView> findIdempotentRun(String tenantId, UUID workflowId, String idempotencyKey) {
         return transactionTemplate.execute(
-                status -> jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey(workflowId, idempotencyKey));
+                status -> jdbcWorkflowRunDao.findRunByWorkflowAndIdempotencyKey(tenantId, workflowId, idempotencyKey));
     }
 
     private WorkflowRunView materializeRunTransaction(

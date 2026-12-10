@@ -396,6 +396,15 @@ public class JdbcWorkflowRunDao {
     }
 
     public Optional<WorkflowRunView> findRunByWorkflowAndIdempotencyKey(UUID workflowId, String idempotencyKey) {
+        return findRunByWorkflowAndIdempotencyKey("default", workflowId, idempotencyKey);
+    }
+
+    public Optional<WorkflowRunView> findRunByWorkflowAndIdempotencyKey(
+            String tenantId,
+            UUID workflowId,
+            String idempotencyKey
+    ) {
+        String effectiveTenant = (tenantId == null || tenantId.isBlank()) ? "default" : tenantId;
         return jdbcClient.sql("""
                         SELECT id,
                                workflow_id,
@@ -413,9 +422,11 @@ public class JdbcWorkflowRunDao {
                                tenant_id,
                                traceparent
                         FROM workflow_runs
-                        WHERE workflow_id = :workflowId
+                        WHERE tenant_id = :tenantId
+                          AND workflow_id = :workflowId
                           AND idempotency_key = :idempotencyKey
                         """)
+                .param("tenantId", effectiveTenant)
                 .param("workflowId", workflowId)
                 .param("idempotencyKey", idempotencyKey)
                 .query((rs, rowNum) -> mapRunRow(

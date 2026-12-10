@@ -5,6 +5,8 @@ const BASE_URL = __ENV.SUTRA_API_URL || 'http://localhost:8080';
 const API_KEY = __ENV.SUTRA_API_KEY || '';
 const BEARER_TOKEN = __ENV.SUTRA_BEARER_TOKEN || '';
 const TENANT_ID = __ENV.SUTRA_TENANT_ID || '';
+const MULTI_TENANT = __ENV.SUTRA_MULTI_TENANT === '1';
+const RUN_PREFIX = __ENV.K6_RUN_ID || String(Date.now());
 
 function buildHeaders(extra) {
   const headers = { 'Content-Type': 'application/json' };
@@ -13,8 +15,9 @@ function buildHeaders(extra) {
   } else if (API_KEY) {
     headers['X-Sutra-Api-Key'] = API_KEY;
   }
-  if (TENANT_ID) {
-    headers['X-Sutra-Tenant-Id'] = TENANT_ID;
+  const effectiveTenant = MULTI_TENANT && __VU > 0 ? `k6-tenant-${__VU}` : TENANT_ID;
+  if (effectiveTenant) {
+    headers['X-Sutra-Tenant-Id'] = effectiveTenant;
   }
   return Object.assign(headers, extra || {});
 }
@@ -74,7 +77,7 @@ export function setup() {
 }
 
 export default function (data) {
-  const idemKey = `k6-${__VU}-${__ITER}`;
+  const idemKey = `${RUN_PREFIX}-${__VU}-${__ITER}`;
   const runBody = JSON.stringify({
     orderId: `ord-${__VU}-${__ITER}`,
     amountCents: 14900,
